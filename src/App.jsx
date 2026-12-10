@@ -52,8 +52,83 @@ import {
   Loader2,
   Wand2,
   Menu,
-  Tag
+  Tag,
+  Bell
 } from 'lucide-react';
+
+// --- HELPER LOAD JSPDF & AUTOTABLE SECARA DINAMIS UNTUK EXPORT .PDF ---
+const loadJsPdfLibs = () =>
+  new Promise((resolve, reject) => {
+    if (window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API?.autoTable) {
+      resolve(window.jspdf.jsPDF);
+      return;
+    }
+
+    const loadScript = (src) =>
+      new Promise((res, rej) => {
+        const existing = document.querySelector(`script[src="${src}"]`);
+        if (existing) {
+          if (existing.dataset.loaded === 'true') {
+            res();
+            return;
+          }
+          existing.addEventListener('load', () => res(), { once: true });
+          existing.addEventListener('error', () => rej(new Error(`Gagal memuat ${src}`)), {
+            once: true
+          });
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => {
+          script.dataset.loaded = 'true';
+          res();
+        };
+        script.onerror = () => rej(new Error(`Gagal memuat ${src}`));
+        document.head.appendChild(script);
+      });
+
+    loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+      .then(() =>
+        loadScript(
+          'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'
+        )
+      )
+      .then(() => {
+        if (window.jspdf && window.jspdf.jsPDF) {
+          resolve(window.jspdf.jsPDF);
+        } else {
+          reject(new Error('Library jsPDF tidak tersedia'));
+        }
+      })
+      .catch(reject);
+  });
+
+// Helper Hitung Rentang Cut-off Direksi: Tanggal 25 Bulan Start s/d Tanggal 24 Bulan Berikutnya
+const getCutoffPeriodRange = (startYear, startMonthIndex) => {
+  const startDate = new Date(startYear, startMonthIndex, 25, 0, 0, 0, 0);
+  const endDate = new Date(startYear, startMonthIndex + 1, 24, 23, 59, 59, 999);
+  const startKey = formatDateObjToKey(startDate);
+  const endKey = formatDateObjToKey(endDate);
+  const label = `25 ${BULAN_INDO[startDate.getMonth()]} ${startDate.getFullYear()} – 24 ${
+    BULAN_INDO[endDate.getMonth()]
+  } ${endDate.getFullYear()}`;
+  const shortPeriodName = `${BULAN_INDO[startDate.getMonth()].slice(0, 3)}-${BULAN_INDO[
+    endDate.getMonth()
+  ].slice(0, 3)}_${endDate.getFullYear()}`;
+
+  return {
+    startDate,
+    endDate,
+    startTs: startDate.getTime(),
+    endTs: endDate.getTime(),
+    startKey,
+    endKey,
+    label,
+    shortPeriodName
+  };
+};
 
 // --- KONSTANTA & KUNCI PENYIMPANAN ---
 const STORAGE_KEYS = {
@@ -102,6 +177,93 @@ const SAMPLE_PIPELINE = [
   'Sudah Tayang',
   'Top / Repeat'
 ];
+
+const KATEGORI_PIPELINE = [
+  'Belum Reach Out',
+  'Reach Out',
+  'Nego',
+  'Sent Product',
+  'Storyline',
+  'Drafting',
+  'Done Post'
+];
+
+const CREATOR_CATEGORY_CONFIG = [
+  {
+    category: 'Belum Reach Out',
+    tabId: 'cat_belum_reach_out',
+    emoji: '📋',
+    desc: 'Daftar kreator potensial yang baru dikumpulkan dan belum dihubungi tim',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  },
+  {
+    category: 'Reach Out',
+    tabId: 'cat_reach_out',
+    emoji: '📩',
+    desc: 'Daftar kreator yang sudah dikirimkan pesan penawaran kerjasama awal',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  },
+  {
+    category: 'Nego',
+    tabId: 'cat_nego',
+    emoji: '💬',
+    desc: 'Daftar kreator dalam tahap negosiasi rate card, komisi, dan detail SOW',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  },
+  {
+    category: 'Sent Product',
+    tabId: 'cat_sent_product',
+    emoji: '📦',
+    desc: 'Daftar kreator yang produk sampelnya sudah dikirim / dalam perjalanan',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  },
+  {
+    category: 'Storyline',
+    tabId: 'cat_storyline',
+    emoji: '📝',
+    desc: 'Daftar kreator yang sedang menyusun atau mereview konsep / storyline konten',
+    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  },
+  {
+    category: 'Drafting',
+    tabId: 'cat_drafting',
+    emoji: '🎬',
+    desc: 'Daftar kreator yang sedang proses syuting, editing, atau review draft video',
+    badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  },
+  {
+    category: 'Done Post',
+    tabId: 'cat_done_post',
+    emoji: '✅',
+    desc: 'Daftar kreator yang sudah menyelesaikan postingan video / sesi live sesuai SOW',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900 shadow-xs'
+  }
+];
+
+const getCreatorCategoryMeta = (catName = '') =>
+  CREATOR_CATEGORY_CONFIG.find((item) => item.category === catName) || {
+    category: catName || 'Belum Reach Out',
+    emoji: '📋',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    activeBtnClass: 'bg-slate-900 text-white border-slate-900'
+  };
+
+const AFFILIATE_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+const getRecent3MonthLabels = (refTs = Date.now()) => {
+  const base = new Date(Number(refTs) || Date.now());
+  return [2, 1, 0].map((offset) => {
+    const d = new Date(base.getFullYear(), base.getMonth() - offset, 1);
+    return `${BULAN_INDO[d.getMonth()]} ${d.getFullYear()}`;
+  });
+};
 
 const AVAILABLE_TAGS = [
   'Baru Kerjasama',
@@ -157,6 +319,100 @@ const getCreatorTagMeta = (tagName = '') =>
     activeBtnClass: 'bg-slate-900 text-white border-slate-900'
   };
 
+const PROMO_COLOR_OPTIONS = [
+  {
+    id: 'indigo',
+    label: 'Indigo',
+    swatch: 'bg-indigo-600',
+    calendarChip: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    solidBadge: 'bg-indigo-600 text-white',
+    cardBorder: 'border-indigo-200/80 hover:border-indigo-400',
+    detailCard: 'border-indigo-200 bg-indigo-50/40',
+    briefBox: 'border-indigo-100'
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald',
+    swatch: 'bg-emerald-600',
+    calendarChip: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    solidBadge: 'bg-emerald-600 text-white',
+    cardBorder: 'border-emerald-200/80 hover:border-emerald-400',
+    detailCard: 'border-emerald-200 bg-emerald-50/40',
+    briefBox: 'border-emerald-100'
+  },
+  {
+    id: 'amber',
+    label: 'Amber',
+    swatch: 'bg-amber-500',
+    calendarChip: 'bg-amber-50 text-amber-800 border-amber-200',
+    badge: 'bg-amber-50 text-amber-800 border-amber-200',
+    solidBadge: 'bg-amber-600 text-white',
+    cardBorder: 'border-amber-200/80 hover:border-amber-400',
+    detailCard: 'border-amber-200 bg-amber-50/40',
+    briefBox: 'border-amber-100'
+  },
+  {
+    id: 'rose',
+    label: 'Rose',
+    swatch: 'bg-rose-600',
+    calendarChip: 'bg-rose-50 text-rose-800 border-rose-200',
+    badge: 'bg-rose-50 text-rose-700 border-rose-200',
+    solidBadge: 'bg-rose-600 text-white',
+    cardBorder: 'border-rose-200/80 hover:border-rose-400',
+    detailCard: 'border-rose-200 bg-rose-50/40',
+    briefBox: 'border-rose-100'
+  },
+  {
+    id: 'purple',
+    label: 'Ungu',
+    swatch: 'bg-purple-600',
+    calendarChip: 'bg-purple-50 text-purple-800 border-purple-200',
+    badge: 'bg-purple-50 text-purple-700 border-purple-200',
+    solidBadge: 'bg-purple-600 text-white',
+    cardBorder: 'border-purple-200/80 hover:border-purple-400',
+    detailCard: 'border-purple-200 bg-purple-50/40',
+    briefBox: 'border-purple-100'
+  },
+  {
+    id: 'sky',
+    label: 'Biru Sky',
+    swatch: 'bg-sky-600',
+    calendarChip: 'bg-sky-50 text-sky-800 border-sky-200',
+    badge: 'bg-sky-50 text-sky-700 border-sky-200',
+    solidBadge: 'bg-sky-600 text-white',
+    cardBorder: 'border-sky-200/80 hover:border-sky-400',
+    detailCard: 'border-sky-200 bg-sky-50/40',
+    briefBox: 'border-sky-100'
+  },
+  {
+    id: 'orange',
+    label: 'Oranye',
+    swatch: 'bg-orange-500',
+    calendarChip: 'bg-orange-50 text-orange-800 border-orange-200',
+    badge: 'bg-orange-50 text-orange-700 border-orange-200',
+    solidBadge: 'bg-orange-600 text-white',
+    cardBorder: 'border-orange-200/80 hover:border-orange-400',
+    detailCard: 'border-orange-200 bg-orange-50/40',
+    briefBox: 'border-orange-100'
+  },
+  {
+    id: 'teal',
+    label: 'Teal',
+    swatch: 'bg-teal-600',
+    calendarChip: 'bg-teal-50 text-teal-800 border-teal-200',
+    badge: 'bg-teal-50 text-teal-700 border-teal-200',
+    solidBadge: 'bg-teal-600 text-white',
+    cardBorder: 'border-teal-200/80 hover:border-teal-400',
+    detailCard: 'border-teal-200 bg-teal-50/40',
+    briefBox: 'border-teal-100'
+  }
+];
+
+const getPromoColorMeta = (colorId = 'indigo') =>
+  PROMO_COLOR_OPTIONS.find((c) => c.id === colorId) || PROMO_COLOR_OPTIONS[0];
+
 // --- HELPER FORMAT & KALKULASI ---
 const normalizeUsername = (uname = '') =>
   String(uname).trim().replace(/^@+/, '').replace(/\s+/g, '').toLowerCase();
@@ -180,6 +436,21 @@ const formatCompactNumber = (num = 0) => {
   return String(n);
 };
 
+// Helper format ribuan otomatis dengan titik pada kolom input (1000 -> 1.000, 1000000 -> 1.000.000)
+const formatThousandInput = (val) => {
+  if (val === '' || val === null || val === undefined) return '';
+  const digits = String(val).replace(/\D/g, '');
+  if (!digits) return '';
+  const cleanDigits = digits.replace(/^0+(?=\d)/, '');
+  return cleanDigits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+const parseThousandInput = (raw) => {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  return Number(digits);
+};
+
 const getCreatorTier = (followers = 0) => {
   const f = Number(followers) || 0;
   if (f >= 1000000)
@@ -198,6 +469,66 @@ const calculateCPM = (rateCard = 0, avgViews = 0) => {
   const views = Number(avgViews) || 0;
   if (cost <= 0 || views <= 0) return 0;
   return Math.round((cost / views) * 1000);
+};
+
+const REMINDER_SLA_DAYS = 14;
+
+const getCreatorOverdueReminder = (creator) => {
+  if (!creator || creator.status === 'Rejected') return null;
+  if ((creator.tags || []).includes('Blacklist')) return null;
+
+  const createdTs = Number(creator.createdAt) || 0;
+  if (!createdTs) return null;
+
+  const daysElapsed = Math.floor((Date.now() - createdTs) / (24 * 60 * 60 * 1000));
+  if (daysElapsed < REMINDER_SLA_DAYS) return null;
+
+  const needVideo = creator.sowType === 'Video' || creator.sowType === 'Video & Live';
+  const needLive = creator.sowType === 'Live' || creator.sowType === 'Video & Live';
+
+  const videoItems = Array.isArray(creator.videoItems) ? creator.videoItems : [];
+  const liveItems = Array.isArray(creator.liveItems) ? creator.liveItems : [];
+
+  const missingVideos = needVideo
+    ? videoItems.length > 0
+      ? videoItems.filter((v) => !String(v?.videoLink || '').trim()).length
+      : 1
+    : 0;
+
+  const missingLives = needLive
+    ? liveItems.length > 0
+      ? liveItems.filter((l) => !String(l?.liveDate || '').trim()).length
+      : 1
+    : 0;
+
+  if (missingVideos === 0 && missingLives === 0) return null;
+
+  const reasons = [];
+  if (missingVideos > 0) {
+    reasons.push(`${missingVideos} Link Video belum diinput`);
+  }
+  if (missingLives > 0) {
+    reasons.push(`${missingLives} Jadwal Live belum diinput`);
+  }
+
+  return {
+    creator,
+    daysElapsed,
+    isPaidKol: creator.type === 'KOL Berbayar',
+    missingVideos,
+    missingLives,
+    reasons,
+    summaryText: reasons.join(' & ')
+  };
+};
+
+const buildFollowUpWaUrl = (creator, summaryText, daysElapsed) => {
+  const cleanWa = String(creator?.whatsapp || '')
+    .replace(/\D/g, '')
+    .replace(/^0/, '62');
+  if (!cleanWa) return '';
+  const msg = `Halo Kak ${creator.fullName || creator.username}, izin follow-up kerjasama konten (${creator.sowType}) yang sudah berjalan ${daysElapsed} hari. Mohon bantuannya untuk update ${summaryText} ya Kak. Terima kasih! 🙏`;
+  return `https://wa.me/${cleanWa}?text=${encodeURIComponent(msg)}`;
 };
 
 const formatDateObjToKey = (dateObj) => {
@@ -253,14 +584,18 @@ const parsePromoEventMeta = (ev) => {
   if (!ev || ev.type !== 'Promo') return ev;
   let endDate = ev.endDate || '';
   let promoDetail = ev.promoDetail || '';
+  let promoColor = ev.promoColor || '';
 
-  if ((!endDate || !promoDetail) && typeof ev.exclusivity === 'string' && ev.exclusivity.includes('||')) {
-    const [packedEnd, ...restDetail] = ev.exclusivity.split('||');
-    if (!endDate && /^\d{4}-\d{2}-\d{2}$/.test(packedEnd)) {
-      endDate = packedEnd;
+  if (typeof ev.exclusivity === 'string' && ev.exclusivity.includes('||')) {
+    const parts = ev.exclusivity.split('||');
+    if (!endDate && /^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+      endDate = parts[0];
     }
-    if (!promoDetail && restDetail.length > 0) {
-      promoDetail = restDetail.join('||');
+    if (parts.length >= 3 && PROMO_COLOR_OPTIONS.some((c) => c.id === parts[1])) {
+      if (!promoColor) promoColor = parts[1];
+      if (!promoDetail) promoDetail = parts.slice(2).join('||');
+    } else if (!promoDetail && parts.length > 1) {
+      promoDetail = parts.slice(1).join('||');
     }
   } else if (!endDate && typeof ev.exclusivity === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.exclusivity)) {
     endDate = ev.exclusivity;
@@ -268,11 +603,15 @@ const parsePromoEventMeta = (ev) => {
 
   const validEnd = endDate && endDate >= ev.date ? endDate : ev.date;
   const spanDays = getDaysBetweenDates(ev.date, validEnd);
+  const resolvedColor = PROMO_COLOR_OPTIONS.some((c) => c.id === promoColor)
+    ? promoColor
+    : 'indigo';
 
   return {
     ...ev,
     endDate: validEnd,
     promoDetail,
+    promoColor: resolvedColor,
     promoTotalDays: spanDays.length
   };
 };
@@ -409,7 +748,6 @@ Aturan ekstraksi penting:
       return JSON.parse(text);
     } catch (err) {
       lastError = err;
-      if (err.retryable === false) throw err;
       if (attempt < delays.length) {
         await new Promise((res) => setTimeout(res, delays[attempt]));
       }
@@ -483,6 +821,13 @@ const normalizeCreatorRecord = (creator) => {
     username: formatUsernameDisplay(creator?.username || ''),
     fullName: creator?.fullName || '',
     gender: creator?.gender || 'Wanita',
+    affiliateLevel:
+      Number(creator?.affiliateLevel) >= 1 && Number(creator?.affiliateLevel) <= 8
+        ? Number(creator.affiliateLevel)
+        : 1,
+    managementType: creator?.managementType === 'Agency' ? 'Agency' : 'Perorangan',
+    agencyName:
+      creator?.managementType === 'Agency' ? String(creator?.agencyName || '').trim() : '',
     city: creator?.city || '',
     whatsapp: creator?.whatsapp || '',
     email: creator?.email || '',
@@ -496,13 +841,46 @@ const normalizeCreatorRecord = (creator) => {
     type: creator?.type === 'KOL Berbayar' ? 'KOL Berbayar' : 'Affiliate',
     commissionRate: Number(creator?.commissionRate) || 10,
     estMonthlyGmv: Number(creator?.estMonthlyGmv) || 0,
+    gmvHistory: (() => {
+      const defaultLabels = getRecent3MonthLabels(creator?.createdAt);
+      const rawHistory = Array.isArray(creator?.gmvHistory) ? creator.gmvHistory : [];
+      return [0, 1, 2].map((idx) => ({
+        label: String(rawHistory[idx]?.label || defaultLabels[idx]),
+        amount: Number(rawHistory[idx]?.amount) || 0
+      }));
+    })(),
     rateCard: Number(creator?.rateCard) || 0,
     status: creator?.status || 'Approved',
     reviewNote: creator?.reviewNote || '',
-    sampleProduct: creator?.sampleProduct || '',
+    sampleProducts: (() => {
+      if (Array.isArray(creator?.sampleProducts) && creator.sampleProducts.length > 0) {
+        return creator.sampleProducts
+          .map((item) => String(item || '').trim())
+          .filter(Boolean);
+      }
+      if (creator?.sampleProduct) {
+        return String(creator.sampleProduct)
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
+      }
+      return [];
+    })(),
+    sampleProduct: (() => {
+      if (Array.isArray(creator?.sampleProducts) && creator.sampleProducts.length > 0) {
+        return creator.sampleProducts
+          .map((item) => String(item || '').trim())
+          .filter(Boolean)
+          .join(', ');
+      }
+      return String(creator?.sampleProduct || '').trim();
+    })(),
     sampleStatus: SAMPLE_PIPELINE.includes(creator?.sampleStatus)
       ? creator.sampleStatus
       : 'Baru Terdaftar',
+    category: KATEGORI_PIPELINE.includes(creator?.category)
+      ? creator.category
+      : 'Belum Reach Out',
     rating: Number(creator?.rating) || 4,
     isFavorite: Boolean(creator?.isFavorite),
     tags: Array.isArray(creator?.tags) ? creator.tags : [],
@@ -668,11 +1046,17 @@ function doGet(e) {
         createdByName: String(r[19] || baseObj.createdByName || "Spreadsheet"),
         createdBy: baseObj.createdBy || "admin",
         gender: baseObj.gender || "Wanita",
+        affiliateLevel: Number(baseObj.affiliateLevel) || 1,
+        managementType: baseObj.managementType || "Perorangan",
+        agencyName: baseObj.agencyName || "",
         city: baseObj.city || "",
         email: baseObj.email || "",
         secondaryPlatform: baseObj.secondaryPlatform || "",
         commissionRate: Number(baseObj.commissionRate) || 10,
+        gmvHistory: Array.isArray(baseObj.gmvHistory) ? baseObj.gmvHistory : [],
         reviewNote: baseObj.reviewNote || "",
+        category: baseObj.category || "Belum Reach Out",
+        sampleProducts: Array.isArray(baseObj.sampleProducts) ? baseObj.sampleProducts : [],
         sampleProduct: baseObj.sampleProduct || "",
         rating: Number(baseObj.rating) || 4,
         isFavorite: Boolean(baseObj.isFavorite),
@@ -711,6 +1095,7 @@ function doGet(e) {
         platform: String(kr[6] || kBase.platform || "TikTok"),
         title: String(kr[7] || kBase.title || ""),
         promoDetail: String(kBase.promoDetail || ""),
+        promoColor: String(kBase.promoColor || ""),
         exclusivity: String(kr[8] || kBase.exclusivity || "Exclusive"),
         videoLink: String(kr[9] || kBase.videoLink || ""),
         status: String(kr[10] || kBase.status || "Terjadwal"),
@@ -1214,6 +1599,168 @@ function ScopeOfWorkEditor({ value, onChange, isSuperAdmin }) {
   );
 }
 
+// --- KOMPONEN INPUT MULTIPLE SAMPLE PRODUK ---
+function MultipleSampleProductsEditor({ samples = [''], onChange }) {
+  const safeList = Array.isArray(samples) && samples.length > 0 ? samples : [''];
+
+  const handleItemChange = (idx, val) => {
+    const next = safeList.map((item, i) => (i === idx ? val : item));
+    onChange(next);
+  };
+
+  const handleAddSample = () => {
+    onChange([...safeList, '']);
+  };
+
+  const handleRemoveSample = (idx) => {
+    if (safeList.length <= 1) {
+      onChange(['']);
+      return;
+    }
+    onChange(safeList.filter((_, i) => i !== idx));
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <label className="block text-[11px] font-medium text-slate-600">
+          Daftar Produk Sample (Bisa Input Multiple Produk)
+        </label>
+        <button
+          type="button"
+          onClick={handleAddSample}
+          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-[11px] inline-flex items-center gap-1 transition"
+        >
+          <Plus className="w-3 h-3" /> Tambah Produk Sample
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {safeList.map((prod, idx) => (
+          <div key={idx} className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-slate-400">
+                #{idx + 1}
+              </span>
+              <input
+                type="text"
+                value={prod}
+                onChange={(e) => handleItemChange(idx, e.target.value)}
+                placeholder={`Nama produk sample ke-${idx + 1}...`}
+                className="w-full pl-8 pr-3 py-2 rounded-lg bg-white border border-slate-200 focus:border-slate-400 text-xs outline-none"
+              />
+            </div>
+            {(safeList.length > 1 || prod) && (
+              <button
+                type="button"
+                onClick={() => handleRemoveSample(idx)}
+                title="Hapus produk sample"
+                className="p-2 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --- KOMPONEN INPUT GMV 3 BULAN TERAKHIR (KHUSUS KOL BERBAYAR) ---
+function GmvThreeMonthsEditor({ gmvHistory = [], onChange }) {
+  const defaultLabels = getRecent3MonthLabels();
+  const safeItems = [0, 1, 2].map((idx) => ({
+    label: gmvHistory[idx]?.label || defaultLabels[idx],
+    amount: gmvHistory[idx]?.amount ?? ''
+  }));
+
+  const updateItem = (idx, field, val) => {
+    const next = safeItems.map((item, i) =>
+      i === idx ? { ...item, [field]: val } : item
+    );
+    onChange(next);
+  };
+
+  const totalGmv3M = safeItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const avgGmv3M = Math.round(totalGmv3M / 3);
+
+  return (
+    <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-semibold text-[10px]">
+            WAJIB UNTUK PENGAJUAN KOL BERBAYAR
+          </span>
+          <h4 className="text-xs font-semibold text-slate-900 mt-1">
+            Data Performa GMV 3 Bulan Terakhir (Per Bulan)
+          </h4>
+          <p className="text-[11px] text-slate-500">
+            Rincian GMV bulanan ini otomatis ditampilkan ke Super Admin sebagai bahan pertimbangan persetujuan budget KOL.
+          </p>
+        </div>
+        {totalGmv3M > 0 && (
+          <div className="text-right bg-white px-3 py-2 rounded-lg border border-indigo-200">
+            <p className="text-[10px] text-slate-500">Rata-rata GMV / Bulan</p>
+            <p className="text-xs font-semibold text-indigo-700">{formatRupiah(avgGmv3M)}</p>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {safeItems.map((item, idx) => (
+          <div
+            key={idx}
+            className="p-3 rounded-xl bg-white border border-slate-200 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
+                Bulan Ke-{idx + 1}
+              </span>
+              <input
+                type="text"
+                value={item.label}
+                onChange={(e) => updateItem(idx, 'label', e.target.value)}
+                placeholder="Nama Bulan"
+                className="text-[11px] font-medium text-slate-600 text-right bg-transparent border-b border-dashed border-slate-200 focus:border-slate-400 outline-none w-28"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                GMV {item.label} (Rp) *
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                value={formatThousandInput(item.amount)}
+                onChange={(e) =>
+                  updateItem(idx, 'amount', parseThousandInput(e.target.value))
+                }
+                placeholder="Contoh: 45.000.000"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-400 text-xs font-semibold text-slate-900 outline-none"
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {totalGmv3M > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-600">
+          <span>
+            Total Akumulasi GMV 3 Bulan:{' '}
+            <strong className="text-slate-900">{formatRupiah(totalGmv3M)}</strong>
+          </span>
+          <span>
+            Rata-rata Bulanan:{' '}
+            <strong className="text-indigo-700">{formatRupiah(avgGmv3M)}</strong>
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // --- KOMPONEN UTAMA WAHYU AI ---
 export default function App() {
   // State Sesi Login User Aktif
@@ -1314,6 +1861,18 @@ export default function App() {
   const [sheetFetchError, setSheetFetchError] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
+  // State Periode Cut-off Laporan Direksi PDF (Tanggal 25 s/d 24 Bulan Berikutnya)
+  const [reportCutoffAnchor, setReportCutoffAnchor] = useState(() => {
+    const now = new Date();
+    if (now.getDate() >= 25) {
+      return { year: now.getFullYear(), month: now.getMonth() };
+    }
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return { year: prev.getFullYear(), month: prev.getMonth() };
+  });
+  const [reportExecutiveNotes, setReportExecutiveNotes] = useState('');
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+
   // State Filter Waktu Ringkasan Dashboard
   const [timeframe, setTimeframe] = useState('month'); // 'day' | 'week' | 'month' | 'year'
 
@@ -1331,16 +1890,34 @@ export default function App() {
   const [tagListType, setTagListType] = useState('ALL');
   const [tagListViewMode, setTagListViewMode] = useState('table'); // 'table' | 'grid'
 
+  // State Filter & Tampilan Menu List Kategori Kreator
+  const [catListSearch, setCatListSearch] = useState('');
+  const [catListPlatform, setCatListPlatform] = useState('ALL');
+  const [catListType, setCatListType] = useState('ALL');
+  const [catListViewMode, setCatListViewMode] = useState('table'); // 'table' | 'grid'
+
   // State Modal Profil 360°, Edit Kreator & Hapus Kreator
   const [selectedCreatorId, setSelectedCreatorId] = useState(null);
   const [editingCreator, setEditingCreator] = useState(null);
   const [confirmDeleteCreator, setConfirmDeleteCreator] = useState(null);
 
+  // State Reminder SLA 14 Hari & Warning Popup KOL Berbayar
+  const [paidKolWarningOpen, setPaidKolWarningOpen] = useState(false);
+  const [hasConnectedSheet, setHasConnectedSheet] = useState(false);
+  const [reminderFilter, setReminderFilter] = useState('ALL'); // 'ALL' | 'PAID_KOL' | 'AFFILIATE'
+  const lastAlertedPaidSignatureRef = useRef('');
+
   // State Form Input Kreator Baru
-  const createEmptyCreatorForm = (defaultTag = 'Baru Kerjasama') => ({
+  const createEmptyCreatorForm = (
+    defaultTag = 'Baru Kerjasama',
+    defaultCategory = 'Belum Reach Out'
+  ) => ({
     username: '',
     fullName: '',
     gender: 'Wanita',
+    affiliateLevel: 1,
+    managementType: 'Perorangan',
+    agencyName: '',
     city: '',
     whatsapp: '',
     email: '',
@@ -1354,9 +1931,17 @@ export default function App() {
     type: 'Affiliate',
     commissionRate: 12,
     estMonthlyGmv: '',
+    gmvHistory: getRecent3MonthLabels().map((lbl) => ({
+      label: lbl,
+      amount: ''
+    })),
     rateCard: '',
+    sampleProducts: [''],
     sampleProduct: '',
     sampleStatus: 'Baru Terdaftar',
+    category: KATEGORI_PIPELINE.includes(defaultCategory)
+      ? defaultCategory
+      : 'Belum Reach Out',
     rating: 4,
     isFavorite: false,
     tags: defaultTag ? [defaultTag] : ['Baru Kerjasama'],
@@ -1376,6 +1961,24 @@ export default function App() {
     liveCount: 0,
     liveItems: []
   });
+
+  const prepareCreatorForEdit = (creator) => {
+    const norm = normalizeCreatorRecord(creator);
+    return {
+      ...norm,
+      sampleProducts:
+        Array.isArray(norm.sampleProducts) && norm.sampleProducts.length > 0
+          ? [...norm.sampleProducts]
+          : [''],
+      gmvHistory:
+        Array.isArray(norm.gmvHistory) && norm.gmvHistory.length === 3
+          ? norm.gmvHistory.map((g) => ({ ...g }))
+          : getRecent3MonthLabels(norm.createdAt).map((lbl) => ({
+              label: lbl,
+              amount: 0
+            }))
+    };
+  };
 
   const [creatorForm, setCreatorForm] = useState(createEmptyCreatorForm);
 
@@ -1426,6 +2029,7 @@ export default function App() {
     time: '19:00',
     title: '',
     promoDetail: '',
+    promoColor: 'indigo',
     exclusivity: 'Exclusive',
     videoLink: '',
     status: 'Terjadwal'
@@ -1527,6 +2131,8 @@ export default function App() {
       if (!targetUrl) {
         setCreators([]);
         setCalendarEvents([]);
+        setHasConnectedSheet(false);
+        lastAlertedPaidSignatureRef.current = '';
         if (!silent) {
           showToast('Hubungkan Web App URL Google Apps Script terlebih dahulu.', 'warning');
         }
@@ -1555,6 +2161,7 @@ export default function App() {
 
           setCreators(realCreators);
           setCalendarEvents(realCalendar);
+          setHasConnectedSheet(true);
           setSheetConfig((prev) => ({ ...prev, lastSyncedAt: Date.now() }));
 
           if (!silent) {
@@ -1701,6 +2308,10 @@ export default function App() {
     const headers = [
       'Username',
       'Nama Lengkap',
+      'Kategori Tahapan',
+      'Level Affiliate',
+      'Tipe Manajemen',
+      'Nama Agency',
       'Tag Status Kreator',
       'Gender',
       'Kota',
@@ -1713,7 +2324,9 @@ export default function App() {
       'Skema',
       'Rate Card',
       'Est GMV Bulanan',
+      'GMV 3 Bulan Terakhir',
       'Status Approval',
+      'Daftar Produk Sample',
       'Tahap Sample',
       'Tipe SOW',
       'Detail Video & Status Boost Ads',
@@ -1727,9 +2340,16 @@ export default function App() {
 
     const rows = creators.map((c) => {
       const formatted = formatCreatorForSheet(c);
+      const gmv3Summary = (c.gmvHistory || [])
+        .map((g) => `${g.label}: ${formatRupiah(g.amount || 0)}`)
+        .join(' | ');
       return [
         c.username,
         c.fullName,
+        c.category || 'Belum Reach Out',
+        `Level ${c.affiliateLevel || 1}`,
+        c.managementType || 'Perorangan',
+        c.managementType === 'Agency' ? c.agencyName || '-' : '-',
         (c.tags || []).join(', ') || '-',
         c.gender,
         c.city,
@@ -1742,7 +2362,9 @@ export default function App() {
         c.type,
         c.rateCard,
         c.estMonthlyGmv,
+        c.type === 'KOL Berbayar' ? gmv3Summary : '-',
         c.status,
+        (c.sampleProducts || []).join(', ') || c.sampleProduct || '-',
         c.sampleStatus,
         c.sowType,
         formatted.videoSummary,
@@ -2007,70 +2629,51 @@ export default function App() {
       return;
     }
 
-    const includeVideo =
-      creatorForm.sowType === 'Video' || creatorForm.sowType === 'Video & Live';
-    const includeLive =
-      creatorForm.sowType === 'Live' || creatorForm.sowType === 'Video & Live';
+    if (creatorForm.managementType === 'Agency' && !String(creatorForm.agencyName || '').trim()) {
+      showToast('Nama Agency wajib diisi ketika memilih kategori Agency!', 'warning');
+      return;
+    }
 
-    const finalVideoCount = includeVideo ? Math.max(1, Number(creatorForm.videoCount) || 1) : 0;
-    const finalLiveCount = includeLive ? Math.max(1, Number(creatorForm.liveCount) || 1) : 0;
-
-    const finalVideoItems = includeVideo
-      ? syncSowListLength(creatorForm.videoItems, finalVideoCount, () => ({
-          videoLink: '',
-          boostCode: '',
-          isBoosted: false,
-          boostedAt: null,
-          postDate: '',
-          postTime: ''
-        })).map((v) => ({
-          videoLink: (v.videoLink || '').trim(),
-          boostCode: (v.boostCode || '').trim(),
-          isBoosted: isSuperAdmin ? Boolean(v.isBoosted) : false,
-          boostedAt: isSuperAdmin && v.isBoosted ? v.boostedAt || Date.now() : null,
-          postDate: v.postDate || '',
-          postTime: v.postTime || ''
-        }))
-      : [];
-
-    const finalLiveItems = includeLive
-      ? syncSowListLength(creatorForm.liveItems, finalLiveCount, () => ({
-          liveDate: '',
-          liveTime: '',
-          exclusivity: 'Exclusive',
-          status: ''
-        })).map((l) => ({
-          liveDate: l.liveDate || '',
-          liveTime: l.liveTime || '',
-          exclusivity: l.exclusivity === 'Campuran' ? 'Campuran' : 'Exclusive',
-          status: l.status || 'Terjadwal'
-        }))
-      : [];
+    const cleanSamples = (creatorForm.sampleProducts || [])
+      .map((item) => String(item || '').trim())
+      .filter(Boolean);
 
     const isPaidKol = creatorForm.type === 'KOL Berbayar';
-    const initialStatus = isPaidKol && !isSuperAdmin ? 'Pending Review' : 'Approved';
+    const cleanGmvHistory = (creatorForm.gmvHistory || []).map((g, idx) => ({
+      label: String(g?.label || getRecent3MonthLabels()[idx]),
+      amount: Number(g?.amount) || 0
+    }));
+    const avgGmvFrom3Months =
+      cleanGmvHistory.length > 0
+        ? Math.round(
+            cleanGmvHistory.reduce((sum, g) => sum + (Number(g.amount) || 0), 0) /
+              cleanGmvHistory.length
+          )
+        : 0;
 
     const newRecord = normalizeCreatorRecord({
       ...creatorForm,
       id: `cr-${Date.now()}`,
-      username: formatUsernameDisplay(creatorForm.username),
-      followers: Number(creatorForm.followers) || 0,
-      avgViews: Number(creatorForm.avgViews) || 0,
-      engagementRate: Number(creatorForm.engagementRate) || 0,
-      commissionRate: Number(creatorForm.commissionRate) || 0,
-      estMonthlyGmv: Number(creatorForm.estMonthlyGmv) || 0,
-      rateCard: isPaidKol ? Number(creatorForm.rateCard) || 0 : 0,
-      status: initialStatus,
-      videoCount: finalVideoCount,
-      videoItems: finalVideoItems,
-      liveCount: finalLiveCount,
-      liveItems: finalLiveItems,
-      createdBy: currentUser.username,
-      createdByName: currentUser.name,
+      username: cleanUname,
+      sampleProducts: cleanSamples,
+      sampleProduct: cleanSamples.join(', '),
+      gmvHistory: cleanGmvHistory,
+      estMonthlyGmv:
+        isPaidKol && avgGmvFrom3Months > 0
+          ? avgGmvFrom3Months
+          : Number(creatorForm.estMonthlyGmv) || 0,
+      status: isPaidKol && !isSuperAdmin ? 'Pending Review' : 'Approved',
+      createdBy: currentUser?.username || 'admin',
+      createdByName: currentUser?.name || 'Super Admin Wahyu AI',
       createdAt: Date.now()
     });
 
     setCreators((prev) => [newRecord, ...prev]);
+
+    if (sheetConfig.webhookUrl) {
+      pushToGoogleSheet(newRecord, true);
+    }
+
     setCreatorForm(createEmptyCreatorForm());
     setAiScanState({
       isScanning: false,
@@ -2079,210 +2682,165 @@ export default function App() {
       error: ''
     });
 
-    if (sheetConfig.webhookUrl) {
-      pushToGoogleSheet(newRecord, true);
-    }
-
-    if (initialStatus === 'Pending Review') {
-      showToast(
-        `Pengajuan KOL Berbayar ${newRecord.username} berhasil dikirim ke Super Admin untuk direview!`,
-        'success'
-      );
-    } else {
-      showToast(`Data ${newRecord.username} berhasil disimpan ke Database Wahyu AI!`, 'success');
-    }
+    showToast(
+      isPaidKol && !isSuperAdmin
+        ? `Pengajuan KOL Berbayar ${newRecord.username} berhasil dikirim ke Super Admin!`
+        : `Data ${newRecord.username} berhasil disimpan ke Database & Google Spreadsheet!`,
+      'success'
+    );
     setActiveTab('database');
   };
 
-  // --- UPDATE CEPAT & SIMPAN EDIT PROFIL KREATOR ---
-  const handleQuickUpdateCreator = (targetCreator, patch, toastMsg) => {
-    const updatedRecord = normalizeCreatorRecord({ ...targetCreator, ...patch });
-    setCreators((prev) => prev.map((c) => (c.id === targetCreator.id ? updatedRecord : c)));
-    if (sheetConfig.webhookUrl) {
+  // --- HELPER UPDATE CEPAT DATA KREATOR ---
+  const handleQuickUpdateCreator = (targetCreator, patch, successMsg = '') => {
+    if (!targetCreator) return;
+    let updatedRecord = null;
+    setCreators((prev) =>
+      prev.map((item) => {
+        if (item.id !== targetCreator.id) return item;
+        updatedRecord = normalizeCreatorRecord({ ...item, ...patch });
+        return updatedRecord;
+      })
+    );
+
+    if (updatedRecord && sheetConfig.webhookUrl) {
       pushToGoogleSheet(updatedRecord, true);
     }
-    if (toastMsg) showToast(toastMsg, 'success');
-  };
 
-  const handleToggleVideoBoostSuperAdmin = (creator, videoIndex) => {
-    if (!isSuperAdmin) {
-      showToast('Hanya Super Admin yang dapat menandai status Boost Ads video!', 'warning');
-      return;
+    if (successMsg) {
+      showToast(successMsg, 'success');
     }
-    const nextVideos = (creator.videoItems || []).map((v, idx) => {
-      if (idx !== videoIndex) return v;
-      const nextBoost = !v.isBoosted;
-      return {
-        ...v,
-        isBoosted: nextBoost,
-        boostedAt: nextBoost ? Date.now() : null
-      };
-    });
-    const becameBoosted = nextVideos[videoIndex]?.isBoosted;
-    handleQuickUpdateCreator(
-      creator,
-      { videoItems: nextVideos },
-      becameBoosted
-        ? `⚡ Video #${videoIndex + 1} (${creator.username}) ditandai SUDAH BOOST ADS!`
-        : `Status Boost Ads Video #${videoIndex + 1} (${creator.username}) dibatalkan.`
-    );
   };
 
+  // --- SIMPAN PERUBAHAN EDIT PROFIL & SOW KREATOR ---
   const handleSaveEditedCreator = (e) => {
     e.preventDefault();
     if (!editingCreator) return;
+    const cleanUname = normalizeUsername(editingCreator.username);
+    if (!cleanUname) {
+      showToast('Username kreator wajib diisi!', 'warning');
+      return;
+    }
     if (editDuplicateMatch) {
-      showToast(`Username ${editDuplicateMatch.username} sudah dipakai kreator lain!`, 'warning');
+      showToast(
+        `Username ${editDuplicateMatch.username} sudah dipakai oleh ${editDuplicateMatch.fullName}!`,
+        'warning'
+      );
       return;
     }
 
-    const original = creators.find((c) => c.id === editingCreator.id);
-    const originalVideos = original?.videoItems || [];
+    const cleanSamples = (editingCreator.sampleProducts || [])
+      .map((item) => String(item || '').trim())
+      .filter(Boolean);
 
-    const includeVideo =
-      editingCreator.sowType === 'Video' || editingCreator.sowType === 'Video & Live';
-    const includeLive =
-      editingCreator.sowType === 'Live' || editingCreator.sowType === 'Video & Live';
-
-    const finalVideoCount = includeVideo ? Math.max(1, Number(editingCreator.videoCount) || 1) : 0;
-    const finalLiveCount = includeLive ? Math.max(1, Number(editingCreator.liveCount) || 1) : 0;
-
-    const finalVideoItems = includeVideo
-      ? syncSowListLength(editingCreator.videoItems, finalVideoCount, () => ({
-          videoLink: '',
-          boostCode: '',
-          isBoosted: false,
-          boostedAt: null,
-          postDate: '',
-          postTime: ''
-        })).map((v, idx) => {
-          const prevBoosted = Boolean(originalVideos[idx]?.isBoosted);
-          const prevBoostedAt = originalVideos[idx]?.boostedAt || null;
-          const nextIsBoosted = isSuperAdmin ? Boolean(v.isBoosted) : prevBoosted;
-          return {
-            videoLink: (v.videoLink || '').trim(),
-            boostCode: (v.boostCode || '').trim(),
-            isBoosted: nextIsBoosted,
-            boostedAt: nextIsBoosted ? v.boostedAt || prevBoostedAt || Date.now() : null,
-            postDate: v.postDate || '',
-            postTime: v.postTime || ''
-          };
-        })
-      : [];
-
-    const finalLiveItems = includeLive
-      ? syncSowListLength(editingCreator.liveItems, finalLiveCount, () => ({
-          liveDate: '',
-          liveTime: '',
-          exclusivity: 'Exclusive',
-          status: ''
-        }))
-      : [];
-
-    const updated = normalizeCreatorRecord({
+    const updatedRecord = normalizeCreatorRecord({
       ...editingCreator,
-      username: formatUsernameDisplay(editingCreator.username),
-      videoCount: finalVideoCount,
-      videoItems: finalVideoItems,
-      liveCount: finalLiveCount,
-      liveItems: finalLiveItems
+      username: cleanUname,
+      sampleProducts: cleanSamples,
+      sampleProduct: cleanSamples.join(', ')
     });
 
-    setCreators((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setCreators((prev) =>
+      prev.map((item) => (item.id === updatedRecord.id ? updatedRecord : item))
+    );
+
     if (sheetConfig.webhookUrl) {
-      pushToGoogleSheet(updated, true);
+      pushToGoogleSheet(updatedRecord, true);
     }
+
     setEditingCreator(null);
-    showToast(`Profil & SOW ${updated.username} berhasil diperbarui ke Google Spreadsheet!`, 'success');
+    showToast(`Profil ${updatedRecord.username} berhasil diperbarui!`, 'success');
   };
 
-  // --- PERSETUJUAN KOL BERBAYAR (SUPER ADMIN) ---
-  const handleReviewDecision = (creator, decision, note = '') => {
-    if (!isSuperAdmin) return;
+  // --- KEPUTUSAN REVIEW KOL BERBAYAR (SUPER ADMIN) ---
+  const handleReviewDecision = (targetCreator, decisionStatus, note = '') => {
     handleQuickUpdateCreator(
-      creator,
-      { status: decision, reviewNote: note },
-      decision === 'Approved'
-        ? `KOL Berbayar ${creator.username} telah DISETUJUI!`
-        : `Pengajuan KOL ${creator.username} DITOLAK.`
+      targetCreator,
+      {
+        status: decisionStatus,
+        reviewNote: note
+      },
+      decisionStatus === 'Approved'
+        ? `KOL Berbayar ${targetCreator.username} telah disetujui!`
+        : `Pengajuan KOL Berbayar ${targetCreator.username} ditolak.`
     );
   };
 
-  // --- MANAJEMEN STAFF & TARGET BULANAN (SUPER ADMIN) ---
+  // --- TOGGLE TANDA VIDEO SUDAH BOOST ADS (SUPER ADMIN) ---
+  const handleToggleVideoBoostSuperAdmin = (targetCreator, videoIdx) => {
+    if (!isSuperAdmin || !targetCreator) return;
+    const nextVideos = (targetCreator.videoItems || []).map((v, idx) =>
+      idx === videoIdx
+        ? {
+            ...v,
+            isBoosted: !v.isBoosted,
+            boostedAt: !v.isBoosted ? Date.now() : null
+          }
+        : v
+    );
+    const toggledItem = nextVideos[videoIdx];
+    handleQuickUpdateCreator(
+      targetCreator,
+      { videoItems: nextVideos },
+      toggledItem?.isBoosted
+        ? `⚡ Video #${videoIdx + 1} (${targetCreator.username}) ditandai SUDAH Boost Ads!`
+        : `Tanda Boost Ads pada Video #${videoIdx + 1} (${targetCreator.username}) dibatalkan.`
+    );
+  };
+
+  // --- SIMPAN AKUN STAFF / TARGET BULANAN (SUPER ADMIN) ---
   const handleSaveStaff = (e) => {
     e.preventDefault();
-    const builtinMatch = BUILTIN_STAFF.find(
-      (b) =>
-        b.id === staffForm.id ||
-        b.username === staffForm.username.trim().toLowerCase()
-    );
+    if (!isSuperAdmin) return;
 
-    const cleanUname = builtinMatch
-      ? builtinMatch.username
-      : staffForm.username.trim().toLowerCase();
-    const finalPassword = builtinMatch ? builtinMatch.password : staffForm.password;
-    const trimmedName = staffForm.name.trim();
+    const cleanName = String(staffForm.name || '').trim();
+    const cleanUsername = String(staffForm.username || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '');
+    const cleanPassword = String(staffForm.password || '').trim();
+    const targetNum = Math.max(1, Number(staffForm.monthlyTarget) || 1500);
 
-    if (!cleanUname || !trimmedName || !finalPassword.trim()) {
+    if (!cleanName || !cleanUsername || !cleanPassword) {
       showToast('Nama profil, username, dan password staff wajib diisi!', 'warning');
-      return;
-    }
-    if (cleanUname === 'admin') {
-      showToast('Username "admin" dikhususkan untuk Super Admin.', 'warning');
-      return;
-    }
-    const exists = staffList.some(
-      (s) => s.id !== staffForm.id && s.username.toLowerCase() === cleanUname
-    );
-    if (exists) {
-      showToast(`Username staff "${cleanUname}" sudah terdaftar!`, 'warning');
       return;
     }
 
     if (staffForm.id) {
       setStaffList((prev) =>
-        prev.map((s) =>
-          s.id === staffForm.id
-            ? {
-                ...s,
-                name: trimmedName,
-                username: cleanUname,
-                password: finalPassword,
-                monthlyTarget: Math.max(1, Number(staffForm.monthlyTarget) || 1500),
-                isBuiltIn: Boolean(builtinMatch || s.isBuiltIn)
-              }
-            : s
+        mergeWithBuiltinStaff(
+          prev.map((st) =>
+            st.id === staffForm.id
+              ? {
+                  ...st,
+                  name: cleanName,
+                  username: st.isBuiltIn ? st.username : cleanUsername,
+                  password: st.isBuiltIn ? st.password : cleanPassword,
+                  monthlyTarget: targetNum
+                }
+              : st
+          )
         )
       );
-
-      // Sinkronkan nama profil terbaru ke riwayat data kreator & jadwal kalender staff tersebut
-      setCreators((prev) =>
-        prev.map((c) =>
-          String(c.createdBy || '').toLowerCase() === cleanUname
-            ? { ...c, createdByName: trimmedName }
-            : c
-        )
-      );
-      setCalendarEvents((prev) =>
-        prev.map((ev) =>
-          String(ev.createdBy || '').toLowerCase() === cleanUname
-            ? { ...ev, createdByName: trimmedName }
-            : ev
-        )
-      );
-
-      showToast(`Nama profil & target bulanan ${trimmedName} (@${cleanUname}) berhasil diperbarui!`, 'success');
+      showToast(`Profil & target bulanan ${cleanName} berhasil diperbarui!`, 'success');
     } else {
+      const exists = staffList.some(
+        (s) => s.username.toLowerCase() === cleanUsername || cleanUsername === 'admin'
+      );
+      if (exists) {
+        showToast(`Username "${cleanUsername}" sudah digunakan akun lain!`, 'warning');
+        return;
+      }
       const newStaff = {
         id: `stf-${Date.now()}`,
-        name: trimmedName,
-        username: cleanUname,
-        password: finalPassword,
-        monthlyTarget: Math.max(1, Number(staffForm.monthlyTarget) || 1500),
+        name: cleanName,
+        username: cleanUsername,
+        password: cleanPassword,
+        monthlyTarget: targetNum,
         isBuiltIn: false
       };
-      setStaffList((prev) => [...prev, newStaff]);
-      showToast(`Akun staff tambahan ${newStaff.name} berhasil ditambahkan!`, 'success');
+      setStaffList((prev) => mergeWithBuiltinStaff([...prev, newStaff]));
+      showToast(`Akun staff baru "${cleanName}" berhasil ditambahkan!`, 'success');
     }
 
     setStaffForm({
@@ -2293,6 +2851,325 @@ export default function App() {
       monthlyTarget: 1500,
       isBuiltIn: false
     });
+  };
+
+  // --- HANDLER NAVIGASI & CRUD KALENDER AFFILIATE / KOL / PROMO ---
+  const handlePrevMonth = () => {
+    setCalendarMonthDate(
+      (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+    );
+  };
+
+  const handleNextMonth = () => {
+    setCalendarMonthDate(
+      (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+    );
+  };
+
+  const handleGoToToday = () => {
+    const now = new Date();
+    setCalendarMonthDate(new Date(now.getFullYear(), now.getMonth(), 1));
+    setSelectedCalendarDate(formatDateObjToKey(now));
+  };
+
+  const openAddScheduleModal = (dateKey, defaultType = 'Video') => {
+    const targetDate = dateKey || selectedCalendarDate || todayDateKey;
+    const isPromoType = defaultType === 'Promo';
+    const firstCreator = creators[0];
+
+    setScheduleForm({
+      id: null,
+      source: 'calendar',
+      sowIndex: null,
+      creatorId: isPromoType
+        ? 'ALL_CREATORS'
+        : firstCreator
+        ? firstCreator.id
+        : 'MANUAL',
+      customUsername: '',
+      platform: isPromoType
+        ? 'Semua Platform'
+        : firstCreator
+        ? firstCreator.platform
+        : 'TikTok',
+      type: defaultType,
+      date: targetDate,
+      endDate: isPromoType ? addDaysToDateKey(targetDate, 2) : targetDate,
+      time: isPromoType ? '00:00' : '19:00',
+      title: '',
+      promoDetail: '',
+      promoColor: 'indigo',
+      exclusivity: 'Exclusive',
+      videoLink: '',
+      status: isPromoType ? 'Promo Aktif' : 'Terjadwal'
+    });
+    setScheduleModalOpen(true);
+  };
+
+  const openEditScheduleModal = (ev) => {
+    const parsed = ev.type === 'Promo' ? parsePromoEventMeta(ev) : ev;
+    const matchedCreator = parsed.creatorId
+      ? creators.find((c) => c.id === parsed.creatorId)
+      : null;
+
+    setScheduleForm({
+      id: parsed.id,
+      source: parsed.source || 'calendar',
+      sowIndex: parsed.sowIndex ?? null,
+      creatorId:
+        parsed.type === 'Promo' && !matchedCreator
+          ? 'ALL_CREATORS'
+          : matchedCreator
+          ? matchedCreator.id
+          : 'MANUAL',
+      customUsername: matchedCreator ? '' : parsed.username || '',
+      platform: parsed.platform || 'TikTok',
+      type: parsed.type || 'Video',
+      date: parsed.date || selectedCalendarDate,
+      endDate: parsed.endDate || parsed.date || selectedCalendarDate,
+      time: parsed.time || '19:00',
+      title: parsed.title || '',
+      promoDetail: parsed.promoDetail || '',
+      promoColor: parsed.promoColor || 'indigo',
+      exclusivity: parsed.exclusivity || 'Exclusive',
+      videoLink: parsed.videoLink || '',
+      status:
+        parsed.status || (parsed.type === 'Promo' ? 'Promo Aktif' : 'Terjadwal')
+    });
+    setScheduleModalOpen(true);
+  };
+
+  const handleSaveSchedule = (e) => {
+    e.preventDefault();
+    const isPromo = scheduleForm.type === 'Promo';
+
+    if (isPromo && !isSuperAdmin) {
+      showToast('Hanya Super Admin yang dapat membuat atau mengubah Promo.', 'warning');
+      return;
+    }
+
+    // Jika mengedit jadwal yang terhubung langsung dengan SOW Kreator
+    if (scheduleForm.source === 'sow' && scheduleForm.creatorId) {
+      const targetCreator = creators.find((c) => c.id === scheduleForm.creatorId);
+      if (targetCreator) {
+        if (scheduleForm.type === 'Video') {
+          const updatedVideos = (targetCreator.videoItems || []).map((v, idx) =>
+            idx === scheduleForm.sowIndex
+              ? {
+                  ...v,
+                  postDate: scheduleForm.date,
+                  postTime: scheduleForm.time,
+                  videoLink: scheduleForm.videoLink
+                }
+              : v
+          );
+          handleQuickUpdateCreator(
+            targetCreator,
+            { videoItems: updatedVideos },
+            `Jadwal SOW Video ${targetCreator.username} diperbarui!`
+          );
+        } else if (scheduleForm.type === 'Live') {
+          const updatedLives = (targetCreator.liveItems || []).map((lv, idx) =>
+            idx === scheduleForm.sowIndex
+              ? {
+                  ...lv,
+                  liveDate: scheduleForm.date,
+                  liveTime: scheduleForm.time,
+                  exclusivity: scheduleForm.exclusivity,
+                  status: scheduleForm.status
+                }
+              : lv
+          );
+          handleQuickUpdateCreator(
+            targetCreator,
+            { liveItems: updatedLives },
+            `Jadwal SOW Live ${targetCreator.username} diperbarui!`
+          );
+        }
+      }
+      setScheduleModalOpen(false);
+      return;
+    }
+
+    // Resolusi identitas kreator / target promo
+    let resolvedUsername = '';
+    let resolvedFullName = '';
+    let resolvedCreatorId = '';
+    let resolvedPlatform = scheduleForm.platform || 'TikTok';
+
+    if (isPromo && scheduleForm.creatorId === 'ALL_CREATORS') {
+      resolvedUsername = 'Semua Kreator';
+      resolvedFullName = 'Semua Kreator Affiliate & KOL';
+      resolvedCreatorId = '';
+    } else if (scheduleForm.creatorId && scheduleForm.creatorId !== 'MANUAL') {
+      const found = creators.find((c) => c.id === scheduleForm.creatorId);
+      if (found) {
+        resolvedCreatorId = found.id;
+        resolvedUsername = found.username;
+        resolvedFullName = found.fullName;
+        resolvedPlatform = found.platform;
+      }
+    } else {
+      const cleanCustom = formatUsernameDisplay(scheduleForm.customUsername);
+      if (!cleanCustom) {
+        showToast('Username kreator wajib diisi!', 'warning');
+        return;
+      }
+      resolvedUsername = cleanCustom;
+      resolvedFullName = cleanCustom;
+    }
+
+    const validEndDate = isPromo
+      ? scheduleForm.endDate && scheduleForm.endDate >= scheduleForm.date
+        ? scheduleForm.endDate
+        : scheduleForm.date
+      : scheduleForm.date;
+
+    const record = {
+      id: scheduleForm.id || `cal-${Date.now()}`,
+      date: scheduleForm.date,
+      endDate: isPromo ? validEndDate : '',
+      time: isPromo ? '00:00' : scheduleForm.time || '19:00',
+      type: scheduleForm.type,
+      creatorId: resolvedCreatorId,
+      username: resolvedUsername,
+      fullName: resolvedFullName,
+      platform: resolvedPlatform,
+      title:
+        scheduleForm.title.trim() ||
+        (scheduleForm.type === 'Live'
+          ? `Sesi Live ${resolvedUsername}`
+          : scheduleForm.type === 'Promo'
+          ? `Campaign Promo ${resolvedUsername}`
+          : `Post Video ${resolvedUsername}`),
+      promoDetail: isPromo ? scheduleForm.promoDetail.trim() : '',
+      promoColor: isPromo ? scheduleForm.promoColor || 'indigo' : '',
+      exclusivity: isPromo
+        ? `${validEndDate}||${scheduleForm.promoColor || 'indigo'}||${scheduleForm.promoDetail.trim()}`
+        : scheduleForm.exclusivity || 'Exclusive',
+      videoLink: scheduleForm.videoLink.trim(),
+      status:
+        scheduleForm.status || (isPromo ? 'Promo Aktif' : 'Terjadwal'),
+      createdBy: currentUser?.username || 'admin',
+      createdByName: currentUser?.name || 'Tim Wahyu AI'
+    };
+
+    if (scheduleForm.id) {
+      setCalendarEvents((prev) =>
+        prev.map((item) => (item.id === record.id ? record : item))
+      );
+      showToast(
+        isPromo
+          ? 'Promo multi-hari berhasil diperbarui!'
+          : 'Jadwal kalender berhasil diperbarui!',
+        'success'
+      );
+    } else {
+      setCalendarEvents((prev) => [record, ...prev]);
+      showToast(
+        isPromo
+          ? 'Promo multi-hari berhasil ditambahkan ke kalender!'
+          : 'Jadwal baru berhasil ditambahkan ke kalender!',
+        'success'
+      );
+    }
+
+    if (scheduleForm.date) {
+      setSelectedCalendarDate(scheduleForm.date);
+    }
+
+    if (sheetConfig.webhookUrl) {
+      pushCalendarToGoogleSheet(record);
+    }
+
+    setScheduleModalOpen(false);
+  };
+
+  const handleToggleScheduleStatus = (ev) => {
+    const isPromo = ev.type === 'Promo';
+    const isDone = ev.status === 'Sudah Tayang' || ev.status === 'Selesai';
+    const nextStatus = isPromo
+      ? isDone
+        ? 'Promo Aktif'
+        : 'Selesai'
+      : isDone
+      ? 'Terjadwal'
+      : 'Sudah Tayang';
+
+    if (ev.source === 'sow' && ev.creatorId) {
+      const targetCreator = creators.find((c) => c.id === ev.creatorId);
+      if (targetCreator && ev.type === 'Live') {
+        const updatedLives = (targetCreator.liveItems || []).map((lv, idx) =>
+          idx === ev.sowIndex ? { ...lv, status: nextStatus } : lv
+        );
+        handleQuickUpdateCreator(
+          targetCreator,
+          { liveItems: updatedLives },
+          `Status Live ${targetCreator.username} diubah menjadi ${nextStatus}.`
+        );
+      } else {
+        showToast(
+          'Untuk menandai SOW Video sudah tayang, silakan lengkapi Link Video pada profil kreator.',
+          'warning'
+        );
+      }
+      return;
+    }
+
+    let updatedRecord = null;
+    setCalendarEvents((prev) =>
+      prev.map((item) => {
+        if (item.id !== ev.id) return item;
+        updatedRecord = { ...item, status: nextStatus };
+        return updatedRecord;
+      })
+    );
+
+    if (updatedRecord && sheetConfig.webhookUrl) {
+      pushCalendarToGoogleSheet(updatedRecord);
+    }
+    showToast(`Status berhasil diubah menjadi "${nextStatus}".`, 'success');
+  };
+
+  const handleDeleteSchedule = (ev) => {
+    if (ev.type === 'Promo' && !isSuperAdmin) {
+      showToast('Hanya Super Admin yang dapat menghapus Promo.', 'warning');
+      return;
+    }
+
+    if (ev.source === 'sow' && ev.creatorId) {
+      const targetCreator = creators.find((c) => c.id === ev.creatorId);
+      if (targetCreator) {
+        if (ev.type === 'Video') {
+          const updatedVideos = (targetCreator.videoItems || []).map((v, idx) =>
+            idx === ev.sowIndex ? { ...v, postDate: '', postTime: '' } : v
+          );
+          handleQuickUpdateCreator(
+            targetCreator,
+            { videoItems: updatedVideos },
+            `Jadwal tanggal SOW Video ${targetCreator.username} dikosongkan.`
+          );
+        } else if (ev.type === 'Live') {
+          const updatedLives = (targetCreator.liveItems || []).map((lv, idx) =>
+            idx === ev.sowIndex ? { ...lv, liveDate: '', liveTime: '' } : lv
+          );
+          handleQuickUpdateCreator(
+            targetCreator,
+            { liveItems: updatedLives },
+            `Jadwal tanggal SOW Live ${targetCreator.username} dikosongkan.`
+          );
+        }
+      }
+      setConfirmDeleteScheduleId(null);
+      return;
+    }
+
+    setCalendarEvents((prev) => prev.filter((item) => item.id !== ev.id));
+    if (sheetConfig.webhookUrl) {
+      deleteCalendarFromGoogleSheet(ev.id);
+    }
+    setConfirmDeleteScheduleId(null);
+    showToast('Jadwal berhasil dihapus dari kalender.', 'success');
   };
 
   // --- KALKULASI ANALITIK DASHBOARD, FILTER DATABASE & KALENDER ---
@@ -2393,6 +3270,52 @@ export default function App() {
     [creators]
   );
 
+  // Kalkulasi Reminder SLA >= 14 Hari (Link Video / Schedule Live Belum Diinput)
+  const overdueReminders = useMemo(() => {
+    return creators
+      .map(getCreatorOverdueReminder)
+      .filter(Boolean)
+      .sort((a, b) => {
+        if (a.isPaidKol !== b.isPaidKol) return a.isPaidKol ? -1 : 1;
+        return b.daysElapsed - a.daysElapsed;
+      });
+  }, [creators]);
+
+  const overduePaidKolReminders = useMemo(
+    () => overdueReminders.filter((item) => item.isPaidKol),
+    [overdueReminders]
+  );
+
+  const overdueAffiliateReminders = useMemo(
+    () => overdueReminders.filter((item) => !item.isPaidKol),
+    [overdueReminders]
+  );
+
+  const filteredReminderItems = useMemo(() => {
+    if (reminderFilter === 'PAID_KOL') return overduePaidKolReminders;
+    if (reminderFilter === 'AFFILIATE') return overdueAffiliateReminders;
+    return overdueReminders;
+  }, [overdueReminders, overduePaidKolReminders, overdueAffiliateReminders, reminderFilter]);
+
+  // Otomatis Munculkan Warning Popup KOL Berbayar >= 14 Hari Saat Terhubung Spreadsheet
+  useEffect(() => {
+    if (!currentUser || !hasConnectedSheet || !sheetConfig.webhookUrl) return;
+    if (overduePaidKolReminders.length === 0) {
+      lastAlertedPaidSignatureRef.current = '';
+      return;
+    }
+
+    const signature = `${sheetConfig.webhookUrl}::${overduePaidKolReminders
+      .map((r) => r.creator.id)
+      .sort()
+      .join(',')}`;
+
+    if (lastAlertedPaidSignatureRef.current !== signature) {
+      lastAlertedPaidSignatureRef.current = signature;
+      setPaidKolWarningOpen(true);
+    }
+  }, [currentUser, hasConnectedSheet, sheetConfig.webhookUrl, overduePaidKolReminders]);
+
   const filteredDatabaseCreators = useMemo(() => {
     const q = dbSearch.trim().toLowerCase();
     return creators.filter((c) => {
@@ -2413,6 +3336,8 @@ export default function App() {
       return (
         c.username.toLowerCase().includes(q) ||
         c.fullName.toLowerCase().includes(q) ||
+        (c.agencyName || '').toLowerCase().includes(q) ||
+        `level ${c.affiliateLevel || 1}`.includes(q) ||
         (c.city || '').toLowerCase().includes(q) ||
         (c.niche || '').toLowerCase().includes(q) ||
         (c.sampleProduct || '').toLowerCase().includes(q) ||
@@ -2450,6 +3375,33 @@ export default function App() {
       );
     });
   }, [creators, activeTagMenuConfig, tagListSearch, tagListPlatform, tagListType]);
+
+  // Konfigurasi & Filter untuk 7 Menu List Kategori Tahapan Kreator
+  const activeCategoryMenuConfig = useMemo(
+    () => CREATOR_CATEGORY_CONFIG.find((item) => item.tabId === activeTab) || null,
+    [activeTab]
+  );
+
+  const filteredCategoryMenuCreators = useMemo(() => {
+    if (!activeCategoryMenuConfig) return [];
+    const q = catListSearch.trim().toLowerCase();
+    return creators.filter((c) => {
+      const currentCat = c.category || 'Belum Reach Out';
+      if (currentCat !== activeCategoryMenuConfig.category) return false;
+      if (catListPlatform !== 'ALL' && c.platform !== catListPlatform) return false;
+      if (catListType !== 'ALL' && c.type !== catListType) return false;
+      if (!q) return true;
+      return (
+        c.username.toLowerCase().includes(q) ||
+        c.fullName.toLowerCase().includes(q) ||
+        (c.niche || '').toLowerCase().includes(q) ||
+        (c.city || '').toLowerCase().includes(q) ||
+        (c.sampleProduct || '').toLowerCase().includes(q) ||
+        (c.notes || '').toLowerCase().includes(q) ||
+        (c.createdByName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [creators, activeCategoryMenuConfig, catListSearch, catListPlatform, catListType]);
 
   // Gabungan Jadwal Kalender Manual + Promo Multi-Hari + Jadwal dari SOW Video/Live
   const allCombinedSchedules = useMemo(() => {
@@ -2600,351 +3552,757 @@ export default function App() {
     return cells;
   }, [calendarMonthDate]);
 
-  const handlePrevMonth = () => {
-    setCalendarMonthDate(
-      (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
-    );
-  };
+  // --- KALKULASI DATA & ANALISA ILMIAH LAPORAN DIREKSI (PERIODE 25 - 24) ---
+  const executiveReportData = useMemo(() => {
+    const period = getCutoffPeriodRange(reportCutoffAnchor.year, reportCutoffAnchor.month);
 
-  const handleNextMonth = () => {
-    setCalendarMonthDate(
-      (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
-    );
-  };
+    const periodCreators = creators
+      .filter((c) => {
+        const ts = Number(c.createdAt) || 0;
+        return ts >= period.startTs && ts <= period.endTs;
+      })
+      .sort((a, b) => (Number(b.estMonthlyGmv) || 0) - (Number(a.estMonthlyGmv) || 0));
 
-  const handleGoToToday = () => {
-    const now = new Date();
-    setCalendarMonthDate(new Date(now.getFullYear(), now.getMonth(), 1));
-    setSelectedCalendarDate(formatDateObjToKey(now));
-  };
-
-  const openAddScheduleModal = (targetDateKey, presetType = 'Video') => {
-    const isPromoMode = presetType === 'Promo' && isSuperAdmin;
-    const defaultCreator = creators[0] || null;
-    const useDate = targetDateKey || selectedCalendarDate || todayDateKey;
-    setScheduleForm({
-      id: null,
-      source: 'calendar',
-      sowIndex: null,
-      creatorId: isPromoMode
-        ? 'ALL_CREATORS'
-        : defaultCreator
-        ? defaultCreator.id
-        : 'MANUAL',
-      customUsername: '',
-      platform: isPromoMode
-        ? 'Semua Platform'
-        : defaultCreator
-        ? defaultCreator.platform
-        : 'TikTok',
-      type: isPromoMode ? 'Promo' : presetType,
-      date: useDate,
-      endDate: isPromoMode ? addDaysToDateKey(useDate, 2) : useDate,
-      time: isPromoMode ? '00:00' : '19:00',
-      title: '',
-      promoDetail: '',
-      exclusivity: 'Exclusive',
-      videoLink: '',
-      status: isPromoMode ? 'Promo Aktif' : 'Terjadwal'
+    const periodManualSchedules = calendarEvents.filter((ev) => {
+      if (!ev.date) return false;
+      const parsed = parsePromoEventMeta(ev);
+      const evEnd = parsed.endDate || parsed.date;
+      return parsed.date <= period.endKey && evEnd >= period.startKey;
     });
-    setScheduleModalOpen(true);
-  };
 
-  const openEditScheduleModal = (ev) => {
-    if (ev.type === 'Promo' && !isSuperAdmin) {
-      showToast('Hanya Super Admin yang dapat mengubah jadwal Promo Kreator.', 'warning');
-      return;
+    const totalCreators = periodCreators.length;
+    const affiliates = periodCreators.filter((c) => c.type === 'Affiliate');
+    const paidKols = periodCreators.filter((c) => c.type === 'KOL Berbayar');
+    const approvedKols = paidKols.filter((c) => c.status === 'Approved');
+    const pendingKols = paidKols.filter((c) => c.status === 'Pending Review');
+    const rejectedKols = paidKols.filter((c) => c.status === 'Rejected');
+
+    const agencyCreators = periodCreators.filter((c) => c.managementType === 'Agency');
+    const directCreators = periodCreators.filter((c) => c.managementType !== 'Agency');
+
+    const totalFollowers = periodCreators.reduce((s, c) => s + (Number(c.followers) || 0), 0);
+    const totalAvgViews = periodCreators.reduce((s, c) => s + (Number(c.avgViews) || 0), 0);
+    const avgEngagementRate =
+      totalCreators > 0
+        ? periodCreators.reduce((s, c) => s + (Number(c.engagementRate) || 0), 0) / totalCreators
+        : 0;
+
+    const totalEstGmv = periodCreators.reduce((s, c) => s + (Number(c.estMonthlyGmv) || 0), 0);
+    const totalPaidBudget = approvedKols.reduce((s, c) => s + (Number(c.rateCard) || 0), 0);
+    const totalPendingBudget = pendingKols.reduce((s, c) => s + (Number(c.rateCard) || 0), 0);
+    const paidKolEstGmv = approvedKols.reduce((s, c) => s + (Number(c.estMonthlyGmv) || 0), 0);
+    const projectedRoas = totalPaidBudget > 0 ? paidKolEstGmv / totalPaidBudget : 0;
+
+    let totalVideoSlots = 0;
+    let filledVideoLinks = 0;
+    let boostedVideoCount = 0;
+    let totalLiveSlots = 0;
+    let scheduledLiveCount = 0;
+
+    periodCreators.forEach((c) => {
+      (c.videoItems || []).forEach((v) => {
+        totalVideoSlots += 1;
+        if (String(v.videoLink || '').trim()) filledVideoLinks += 1;
+        if (v.isBoosted) boostedVideoCount += 1;
+      });
+      (c.liveItems || []).forEach((l) => {
+        totalLiveSlots += 1;
+        if (String(l.liveDate || '').trim()) scheduledLiveCount += 1;
+      });
+    });
+
+    const videoCompletionRate =
+      totalVideoSlots > 0 ? (filledVideoLinks / totalVideoSlots) * 100 : 0;
+    const liveScheduleRate =
+      totalLiveSlots > 0 ? (scheduledLiveCount / totalLiveSlots) * 100 : 0;
+    const boostUtilizationRate =
+      filledVideoLinks > 0 ? (boostedVideoCount / filledVideoLinks) * 100 : 0;
+
+    const donePostCount = periodCreators.filter((c) => c.category === 'Done Post').length;
+    const sentProductCount = periodCreators.filter((c) =>
+      ['Sent Product', 'Storyline', 'Drafting', 'Done Post'].includes(c.category)
+    ).length;
+    const sampleToPostConversion =
+      sentProductCount > 0 ? (donePostCount / sentProductCount) * 100 : 0;
+
+    const repeatReadyCount = periodCreators.filter((c) =>
+      (c.tags || []).includes('Lanjutkan Kerjasama')
+    ).length;
+    const attentionCount = periodCreators.filter((c) =>
+      (c.tags || []).includes('Butuh Perhatian')
+    ).length;
+    const blacklistCount = periodCreators.filter((c) =>
+      (c.tags || []).includes('Blacklist')
+    ).length;
+    const slaOverdueCount = periodCreators.filter((c) =>
+      Boolean(getCreatorOverdueReminder(c))
+    ).length;
+
+    // Distribusi Platform
+    const platformBreakdown = PLATFORMS.map((pl) => {
+      const subset = periodCreators.filter((c) => c.platform === pl);
+      return {
+        platform: pl,
+        count: subset.length,
+        sharePct: totalCreators > 0 ? (subset.length / totalCreators) * 100 : 0,
+        followers: subset.reduce((s, c) => s + (Number(c.followers) || 0), 0),
+        estGmv: subset.reduce((s, c) => s + (Number(c.estMonthlyGmv) || 0), 0)
+      };
+    })
+      .filter((x) => x.count > 0)
+      .sort((a, b) => b.count - a.count);
+
+    // Distribusi Kategori Tahapan
+    const categoryBreakdown = CREATOR_CATEGORY_CONFIG.map((cfg) => {
+      const count = periodCreators.filter(
+        (c) => (c.category || 'Belum Reach Out') === cfg.category
+      ).length;
+      return {
+        category: cfg.category,
+        count,
+        pct: totalCreators > 0 ? (count / totalCreators) * 100 : 0
+      };
+    });
+
+    // Kinerja Tim Staff pada Periode Cut-off 25 - 24
+    const staffBreakdown = staffList
+      .map((st) => {
+        const subset = periodCreators.filter(
+          (c) =>
+            String(c.createdBy || '').toLowerCase() === st.username.toLowerCase() &&
+            c.status !== 'Rejected'
+        );
+        const target = Math.max(1, Number(st.monthlyTarget) || 1500);
+        const achieved = subset.length;
+        return {
+          name: st.name,
+          username: st.username,
+          achieved,
+          target,
+          pct: (achieved / target) * 100,
+          estGmv: subset.reduce((s, c) => s + (Number(c.estMonthlyGmv) || 0), 0),
+          donePost: subset.filter((c) => c.category === 'Done Post').length
+        };
+      })
+      .sort((a, b) => b.achieved - a.achieved);
+
+    // --- SINTESIS ANALISA ILMIAH: PLUS (KEKUATAN), MINUS (KELEMAHAN), & REKOMENDASI ---
+    const plusPoints = [];
+    const minusPoints = [];
+    const actionPlan = [];
+
+    if (totalCreators > 0) {
+      plusPoints.push(
+        `Ekspansi Basis Kreator & Jangkauan: Tercatat ${totalCreators.toLocaleString(
+          'id-ID'
+        )} kreator terakuisisi dalam siklus cut-off (${affiliates.length} Affiliate & ${
+          paidKols.length
+        } KOL Berbayar) dengan akumulasi audiens potensial ${formatCompactNumber(
+          totalFollowers
+        )} followers dan rata-rata proyeksi views ${formatCompactNumber(totalAvgViews)}.`
+      );
+    } else {
+      minusPoints.push(
+        `Kekosongan Akuisisi Data pada Siklus Cut-Off: Belum terdapat entri kreator baru pada rentang ${period.label}. Perlu verifikasi sinkronisasi Google Spreadsheet maupun kedisiplinan input harian tim.`
+      );
     }
-    const parsedEv = parsePromoEventMeta(ev);
-    const isAllCreators =
-      parsedEv.creatorId === 'ALL_CREATORS' || parsedEv.username === 'Semua Kreator';
-    const matchedCreator = creators.find((c) => c.id === parsedEv.creatorId);
 
-    setScheduleForm({
-      id: parsedEv.id,
-      source: parsedEv.source || 'calendar',
-      sowIndex: parsedEv.sowIndex ?? null,
-      creatorId: isAllCreators
-        ? 'ALL_CREATORS'
-        : matchedCreator
-        ? matchedCreator.id
-        : 'MANUAL',
-      customUsername: isAllCreators || matchedCreator ? '' : parsedEv.username || '',
-      platform:
-        parsedEv.platform ||
-        matchedCreator?.platform ||
-        (parsedEv.type === 'Promo' ? 'Semua Platform' : 'TikTok'),
-      type: parsedEv.type || 'Video',
-      date: parsedEv.date || todayDateKey,
-      endDate: parsedEv.endDate || parsedEv.date || todayDateKey,
-      time: parsedEv.time || (parsedEv.type === 'Promo' ? '00:00' : '19:00'),
-      title: parsedEv.title || '',
-      promoDetail: parsedEv.promoDetail || '',
-      exclusivity:
-        parsedEv.type === 'Promo' ? 'Exclusive' : parsedEv.exclusivity || 'Exclusive',
-      videoLink: parsedEv.videoLink || '',
-      status: parsedEv.status || (parsedEv.type === 'Promo' ? 'Promo Aktif' : 'Terjadwal')
-    });
-    setScheduleModalOpen(true);
-  };
+    if (avgEngagementRate >= 3.5) {
+      plusPoints.push(
+        `Kualitas Interaksi Audiens di Atas Benchmark Industri: Rata-rata Engagement Rate (ER) mencapai ${avgEngagementRate.toFixed(
+          2
+        )}% (melampaui standar sehat e-commerce affiliate 3,0%), menandakan relevansi audiens yang kuat terhadap kategori produk PT Andrea Berkat Abadi.`
+      );
+    } else if (totalCreators > 0) {
+      minusPoints.push(
+        `Rasio Engagement Rate Moderat (${avgEngagementRate.toFixed(
+          2
+        )}%): Kualitas interaksi rata-rata kreator masih berada di bawah ambang optimal 3,5%, sehingga berpotensi menurunkan rasio klik keranjang kuning (CTR).`
+      );
+      actionPlan.push(
+        `Perketat Kurasi Berbasis Data (Data-Driven Screening): Tetapkan ambang batas minimum ER >= 3,5% dan verifikasi riwayat GMV 3 bulan terakhir sebelum menyetujui pengiriman sample maupun kontrak KOL Berbayar.`
+      );
+    }
 
-  const handleSaveSchedule = (e) => {
-    e.preventDefault();
-    if (!sheetConfig.webhookUrl) {
+    if (totalPaidBudget > 0) {
+      if (projectedRoas >= 3) {
+        plusPoints.push(
+          `Efisiensi Anggaran KOL Berbayar Optimal: Dari total realisasi fee KOL sebesar ${formatRupiah(
+            totalPaidBudget
+          )}, proyeksi kontribusi GMV mencapai ${formatRupiah(
+            paidKolEstGmv
+          )} atau setara proyeksi ROAS ${projectedRoas.toFixed(2)}x.`
+        );
+      } else {
+        minusPoints.push(
+          `Tekanan Efisiensi ROAS KOL Berbayar (${projectedRoas.toFixed(
+            2
+          )}x): Realisasi anggaran KOL sebesar ${formatRupiah(
+            totalPaidBudget
+          )} menghasilkan proyeksi GMV ${formatRupiah(
+            paidKolEstGmv
+          )}, masih memerlukan optimalisasi negosiasi rate card atau skema hybrid komisi.`
+        );
+        actionPlan.push(
+          `Restrukturisasi Skema Pembayaran KOL: Terapkan skema hybrid (base fee lebih rendah + kenaikan komisi afiliasi) bagi kreator dengan ROAS historis di bawah 3,0x untuk menekan risiko biaya tetap.`
+        );
+      }
+    }
+
+    if (videoCompletionRate >= 70 && totalVideoSlots > 0) {
+      plusPoints.push(
+        `Tingkat Kepatuhan Publikasi Konten Tinggi: Sebanyak ${filledVideoLinks} dari ${totalVideoSlots} slot video SOW (${videoCompletionRate.toFixed(
+          1
+        )}%) telah terpublikasi dan terverifikasi tautannya.`
+      );
+    } else if (totalVideoSlots > 0) {
+      minusPoints.push(
+        `Bottleneck Realisasi Konten Video (${videoCompletionRate.toFixed(
+          1
+        )}%): Baru ${filledVideoLinks} dari ${totalVideoSlots} slot video SOW yang memiliki tautan tayang. Masih terdapat ${
+          totalVideoSlots - filledVideoLinks
+        } konten tertahan di tahap produksi/drafting.`
+      );
+      actionPlan.push(
+        `Percepatan SLA Produksi & Follow-Up Otomatis: Wajibkan penjadwalan tanggal post di Kalender Affiliate sejak sample diterima dan aktifkan penagihan rutin H+7 & H+14 agar rasio konversi sample ke Done Post meningkat minimal 80%.`
+      );
+    }
+
+    if (boostedVideoCount > 0) {
+      plusPoints.push(
+        `Amplifikasi Performa via Spark/Boost Ads: Sebanyak ${boostedVideoCount} konten video berpotensi tinggi (${boostUtilizationRate.toFixed(
+          1
+        )}% dari video tayang) telah di-boost oleh Super Admin untuk memperpanjang siklus penjualan.`
+      );
+    } else if (filledVideoLinks > 0) {
+      minusPoints.push(
+        `Belum Optimalnya Pemanfaatan Kode Boost Ads: Dari ${filledVideoLinks} video yang sudah tayang, belum ada konten yang ditandai aktif Boost Ads untuk mendorong skala GMV organik menjadi berbayar.`
+      );
+      actionPlan.push(
+        `Audit Mingguan Konten Pemenang (Winning Content): Super Admin melakukan seleksi setiap Jumat terhadap video organik dengan CTR/GMV tertinggi untuk segera diaktivasi kode Boost Ads-nya.`
+      );
+    }
+
+    if (repeatReadyCount > 0) {
+      plusPoints.push(
+        `Retensi Kreator Potensial: Terdapat ${repeatReadyCount} kreator bertag "Lanjutkan Kerjasama" yang siap masuk gelombang kampanye berikutnya dengan biaya akuisisi lebih rendah.`
+      );
+    }
+
+    if (slaOverdueCount > 0 || attentionCount > 0 || blacklistCount > 0) {
+      minusPoints.push(
+        `Risiko Operasional & Kepatuhan Kreator: Teridentifikasi ${slaOverdueCount} kreator melewati SLA 14 hari tanpa bukti tayang/jadwal live, ${attentionCount} kreator berstatus "Butuh Perhatian", dan ${blacklistCount} kreator masuk daftar "Blacklist".`
+      );
+      actionPlan.push(
+        `Penegakan Kebijakan Sanksi & Evaluasi Vendor/Agency: Lakukan peninjauan khusus terhadap ${slaOverdueCount} kreator yang menunggak SOW >14 hari serta evaluasi performa Agency bila keterlambatan terjadi berulang.`
+      );
+    }
+
+    if (pendingKols.length > 0) {
+      minusPoints.push(
+        `Antrean Persetujuan Anggaran: Masih terdapat ${pendingKols.length} pengajuan KOL Berbayar senilai ${formatRupiah(
+          totalPendingBudget
+        )} dalam status Pending Review yang berpotensi menunda momentum kampanye.`
+      );
+    }
+
+    const totalStaffTarget = staffBreakdown.reduce((s, x) => s + x.target, 0);
+    const totalStaffAchieved = staffBreakdown.reduce((s, x) => s + x.achieved, 0);
+    const teamTargetPct =
+      totalStaffTarget > 0 ? (totalStaffAchieved / totalStaffTarget) * 100 : 0;
+
+    if (totalStaffTarget > 0 && teamTargetPct < 60) {
+      minusPoints.push(
+        `Kesenjangan Pencapaian Target Akuisisi Tim (${teamTargetPct.toFixed(
+          1
+        )}%): Realisasi akuisisi tim baru mencapai ${totalStaffAchieved.toLocaleString(
+          'id-ID'
+        )} dari total target ${totalStaffTarget.toLocaleString('id-ID')} kreator pada siklus ini.`
+      );
+      actionPlan.push(
+        `Optimasi Produktivitas Tim & AI Smart Paste: Maksimalkan fitur AI Smart Paste Screenshot untuk mempercepat input database 3x lebih cepat serta tetapkan KPI harian terukur per staff (${Math.ceil(
+          1500 / 26
+        )} kreator/hari kerja).`
+      );
+    }
+
+    if (plusPoints.length === 0) {
+      plusPoints.push(
+        `Infrastruktur Sistem & Tata Kelola Data Terstandarisasi: Seluruh alur akuisisi, anti-duplikasi username, pemantauan SOW, serta sinkronisasi Google Spreadsheet telah terintegrasi secara real-time.`
+      );
+    }
+    if (minusPoints.length === 0) {
+      minusPoints.push(
+        `Tidak ditemukan deviasi operasional signifikan pada siklus cut-off ini; tantangan utama adalah menjaga konsistensi kualitas kreator saat peningkatan volume akuisisi.`
+      );
+    }
+    if (actionPlan.length === 0) {
+      actionPlan.push(
+        `Skalabilitas Kampanye & Bundling Produk: Pertahankan standar kurasi saat ini sambil memperluas kolaborasi multi-produk pada kreator kategori "Lanjutkan Kerjasama".`
+      );
+    }
+
+    return {
+      period,
+      periodCreators,
+      periodManualSchedules,
+      totalCreators,
+      affiliates,
+      paidKols,
+      approvedKols,
+      pendingKols,
+      rejectedKols,
+      agencyCreators,
+      directCreators,
+      totalFollowers,
+      totalAvgViews,
+      avgEngagementRate,
+      totalEstGmv,
+      totalPaidBudget,
+      totalPendingBudget,
+      paidKolEstGmv,
+      projectedRoas,
+      totalVideoSlots,
+      filledVideoLinks,
+      boostedVideoCount,
+      totalLiveSlots,
+      scheduledLiveCount,
+      videoCompletionRate,
+      liveScheduleRate,
+      boostUtilizationRate,
+      donePostCount,
+      sentProductCount,
+      sampleToPostConversion,
+      repeatReadyCount,
+      attentionCount,
+      blacklistCount,
+      slaOverdueCount,
+      platformBreakdown,
+      categoryBreakdown,
+      staffBreakdown,
+      teamTargetPct,
+      plusPoints,
+      minusPoints,
+      actionPlan
+    };
+  }, [creators, calendarEvents, staffList, reportCutoffAnchor]);
+
+  // --- GENERATOR FILE .PDF ILMIAH & EKSEKUTIF UNTUK DIREKSI PT ANDREA BERKAT ABADI ---
+  const handleDownloadExecutivePdf = async () => {
+    if (!isSuperAdmin) return;
+    setIsGeneratingPdf(true);
+    try {
+      const JsPDF = await loadJsPdfLibs();
+      const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 14;
+      const contentWidth = pageWidth - margin * 2;
+      const r = executiveReportData;
+
+      const ensureSpace = (neededHeight = 25) => {
+        if (y + neededHeight > pageHeight - 16) {
+          doc.addPage();
+          y = 18;
+        }
+      };
+
+      const drawSectionTitle = (num, title) => {
+        ensureSpace(16);
+        doc.setFillColor(15, 23, 42);
+        doc.rect(margin, y, 3, 6, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(15, 23, 42);
+        doc.text(`${num}. ${title}`, margin + 5.5, y + 4.5);
+        y += 9;
+      };
+
+      // --- KOP SURAT / HEADER EKSEKUTIF PT ANDREA BERKAT ABADI ---
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, pageWidth, 34, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(255, 255, 255);
+      doc.text('PT ANDREA BERKAT ABADI', margin, 12);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(203, 213, 225);
+      doc.text(
+        'LAPORAN EKSEKUTIF & EVALUASI ILMIAH KINERJA AFFILIATE DAN KOL',
+        margin,
+        18
+      );
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(248, 250, 252);
+      doc.text(`Periode Cut-Off Operasional: ${r.period.label}`, margin, 25);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(148, 163, 184);
+      const printedAtStr = new Date().toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      doc.text(
+        `Disusun oleh: ${currentUser?.name || 'Super Admin'} (Sistem Wahyu AI)  |  Dicetak: ${printedAtStr} WIB`,
+        margin,
+        30.5
+      );
+
+      let y = 41;
+
+      // --- 1. RINGKASAN EKSEKUTIF & METODOLOGI EVALUASI ---
+      drawSectionTitle('I', 'RINGKASAN EKSEKUTIF & METODOLOGI EVALUASI');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(51, 65, 85);
+      const introText = `Dokumen ini menyajikan laporan pertanggungjawaban kuantitatif dan kualitatif divisi Affiliate & Key Opinion Leader (KOL) PT Andrea Berkat Abadi untuk siklus buku tanggal 25 hingga 24 bulan berikutnya (${r.period.label}). Analisis disusun secara ilmiah berbasis data terverifikasi dari sistem Wahyu AI & Google Spreadsheet menggunakan pendekatan evaluasi input-proses-output (akuisisi kreator, efektivitas biaya/ROAS, rasio penyelesaian Scope of Work, dan retensi mitra).`;
+      const introLines = doc.splitTextToSize(introText, contentWidth);
+      doc.text(introLines, margin, y);
+      y += introLines.length * 4.3 + 4;
+
+      // --- 2. INDIKATOR KINERJA UTAMA (KPI) SIKLUS CUT-OFF ---
+      drawSectionTitle('II', 'INDIKATOR KINERJA UTAMA (KPI) PERIODE 25 – 24');
+      doc.autoTable({
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [['Indikator / Parameter Evaluasi', 'Capaian Kuantitatif', 'Keterangan & Benchmark Analitis']],
+        body: [
+          [
+            'Total Kreator Terakuisisi',
+            `${r.totalCreators.toLocaleString('id-ID')} Kreator`,
+            `${r.affiliates.length} Affiliate Komisi • ${r.paidKols.length} KOL Berbayar (${r.directCreators.length} Perorangan, ${r.agencyCreators.length} Agency)`
+          ],
+          [
+            'Akumulasi Jangkauan (Total Reach)',
+            `${r.totalFollowers.toLocaleString('id-ID')} Followers`,
+            `Rata-rata proyeksi views: ${Math.round(r.totalAvgViews).toLocaleString('id-ID')} views/konten`
+          ],
+          [
+            'Rata-Rata Engagement Rate (ER)',
+            `${r.avgEngagementRate.toFixed(2)}%`,
+            r.avgEngagementRate >= 3.5
+              ? 'Di atas benchmark industri e-commerce (>= 3,50%)'
+              : 'Di bawah benchmark optimal 3,50% (Perlu kurasi lebih ketat)'
+          ],
+          [
+            'Proyeksi Estimasi GMV Bulanan',
+            formatRupiah(r.totalEstGmv),
+            `Kontribusi GMV dari KOL Approved: ${formatRupiah(r.paidKolEstGmv)}`
+          ],
+          [
+            'Realisasi Anggaran KOL Berbayar',
+            formatRupiah(r.totalPaidBudget),
+            `Proyeksi ROAS: ${r.projectedRoas.toFixed(2)}x | Pending Review: ${formatRupiah(r.totalPendingBudget)}`
+          ],
+          [
+            'Realisasi SOW Video & Boost Ads',
+            `${r.filledVideoLinks} / ${r.totalVideoSlots} Video (${r.videoCompletionRate.toFixed(1)}%)`,
+            `${r.boostedVideoCount} video telah di-Boost Ads (${r.boostUtilizationRate.toFixed(1)}% dari video tayang)`
+          ],
+          [
+            'Realisasi SOW Live & Agenda Kalender',
+            `${r.scheduledLiveCount} / ${r.totalLiveSlots} Sesi Live (${r.liveScheduleRate.toFixed(1)}%)`,
+            `${r.periodManualSchedules.length} agenda/promo terjadwal pada Kalender Affiliate`
+          ],
+          [
+            'Konversi Sample ke Done Post & Retensi',
+            `${r.donePostCount} Done Post (${r.sampleToPostConversion.toFixed(1)}%)`,
+            `${r.repeatReadyCount} Siap Repeat • ${r.slaOverdueCount} Lewat SLA 14 Hari • ${r.blacklistCount} Blacklist`
+          ]
+        ],
+        theme: 'grid',
+        styles: { fontSize: 8.3, cellPadding: 2.5, textColor: [30, 41, 59] },
+        headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
+        columnStyles: {
+          0: { cellWidth: 56, fontStyle: 'bold' },
+          1: { cellWidth: 46, fontStyle: 'bold' },
+          2: { cellWidth: 'auto' }
+        }
+      });
+      y = doc.lastAutoTable.finalY + 7;
+
+      // --- 3. DISTRIBUSI PLATFORM & PIPELINE TAHAPAN KERJASAMA ---
+      drawSectionTitle('III', 'DISTRIBUSI CHANNEL PLATFORM & PIPELINE TAHAPAN');
+      doc.autoTable({
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [['Platform', 'Jumlah Kreator', 'Porsi (%)', 'Total Followers', 'Estimasi GMV']],
+        body:
+          r.platformBreakdown.length > 0
+            ? r.platformBreakdown.map((p) => [
+                p.platform,
+                `${p.count.toLocaleString('id-ID')} Kreator`,
+                `${p.sharePct.toFixed(1)}%`,
+                p.followers.toLocaleString('id-ID'),
+                formatRupiah(p.estGmv)
+              ])
+            : [['Belum ada data platform pada periode ini', '-', '-', '-', '-']],
+        theme: 'striped',
+        styles: { fontSize: 8.2, cellPadding: 2.3 },
+        headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] }
+      });
+      y = doc.lastAutoTable.finalY + 5;
+
+      doc.autoTable({
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [['Tahapan Pipeline', 'Jumlah Kreator', 'Proporsi (%)', 'Status Operasional']],
+        body: r.categoryBreakdown.map((cat) => [
+          cat.category,
+          `${cat.count.toLocaleString('id-ID')} Kreator`,
+          `${cat.pct.toFixed(1)}%`,
+          cat.category === 'Done Post'
+            ? 'Output Selesai & Terverifikasi'
+            : ['Storyline', 'Drafting', 'Sent Product'].includes(cat.category)
+            ? 'Dalam Proses Produksi'
+            : 'Tahap Akuisisi & Negosiasi'
+        ]),
+        theme: 'grid',
+        styles: { fontSize: 8.2, cellPadding: 2.2 },
+        headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255] }
+      });
+      y = doc.lastAutoTable.finalY + 7;
+
+      // --- 4. EVALUASI PRODUKTIVITAS TIM PIC / STAFF ---
+      drawSectionTitle('IV', 'EVALUASI KINERJA & TARGET TIM OPERASIONAL');
+      doc.autoTable({
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [['Nama PIC / Staff', 'Username', 'Realisasi Input', 'Target Siklus', 'Pencapaian (%)', 'Done Post', 'Est. GMV']],
+        body: r.staffBreakdown.map((st) => [
+          st.name,
+          `@${st.username}`,
+          `${st.achieved.toLocaleString('id-ID')}`,
+          `${st.target.toLocaleString('id-ID')}`,
+          `${st.pct.toFixed(1)}%`,
+          `${st.donePost}`,
+          formatRupiah(st.estGmv)
+        ]),
+        theme: 'grid',
+        styles: { fontSize: 8.2, cellPadding: 2.3 },
+        headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255] }
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      // --- 5. ANALISA ILMIAH: PLUS (KEKUATAN), MINUS (KELEMAHAN) & REKOMENDASI PERBAIKAN ---
+      drawSectionTitle('V', 'ANALISA ILMIAH (PLUS, MINUS & RENCANA PERBAIKAN KE DEPAN)');
+
+      // Blok PLUS (Kekuatan & Capaian Positif)
+      ensureSpace(24);
+      doc.setFillColor(236, 253, 245);
+      doc.setDrawColor(167, 243, 208);
+      doc.roundedRect(margin, y, contentWidth, 7, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(6, 95, 70);
+      doc.text('A. FAKTOR PLUS (KEKUATAN & CAPAIAN POSITIF)', margin + 3, y + 4.8);
+      y += 9.5;
+
+      r.plusPoints.forEach((pt, idx) => {
+        const lines = doc.splitTextToSize(`${idx + 1}. ${pt}`, contentWidth - 4);
+        ensureSpace(lines.length * 4.3 + 3);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(lines, margin + 2, y);
+        y += lines.length * 4.3 + 2;
+      });
+      y += 2;
+
+      // Blok MINUS (Kelemahan, Hambatan & Risiko)
+      ensureSpace(24);
+      doc.setFillColor(255, 241, 242);
+      doc.setDrawColor(254, 205, 211);
+      doc.roundedRect(margin, y, contentWidth, 7, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(159, 18, 57);
+      doc.text('B. FAKTOR MINUS (KELEMAHAN, HAMBATAN & RISIKO OPERASIONAL)', margin + 3, y + 4.8);
+      y += 9.5;
+
+      r.minusPoints.forEach((pt, idx) => {
+        const lines = doc.splitTextToSize(`${idx + 1}. ${pt}`, contentWidth - 4);
+        ensureSpace(lines.length * 4.3 + 3);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(lines, margin + 2, y);
+        y += lines.length * 4.3 + 2;
+      });
+      y += 2;
+
+      // Blok REKOMENDASI PERBAIKAN KE DEPAN
+      ensureSpace(24);
+      doc.setFillColor(238, 242, 255);
+      doc.setDrawColor(199, 210, 254);
+      doc.roundedRect(margin, y, contentWidth, 7, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(49, 46, 129);
+      doc.text('C. REKOMENDASI STRATEGIS & LANGKAH PERBAIKAN PERIODE BERIKUTNYA', margin + 3, y + 4.8);
+      y += 9.5;
+
+      r.actionPlan.forEach((pt, idx) => {
+        const lines = doc.splitTextToSize(`${idx + 1}. ${pt}`, contentWidth - 4);
+        ensureSpace(lines.length * 4.3 + 3);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(lines, margin + 2, y);
+        y += lines.length * 4.3 + 2;
+      });
+
+      if (reportExecutiveNotes.trim()) {
+        y += 2;
+        ensureSpace(22);
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(margin, y, contentWidth, 7, 1.5, 1.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text('D. CATATAN KHUSUS PIMPINAN / SUPER ADMIN UNTUK DIREKSI', margin + 3, y + 4.8);
+        y += 9.5;
+        const noteLines = doc.splitTextToSize(reportExecutiveNotes.trim(), contentWidth - 4);
+        ensureSpace(noteLines.length * 4.3 + 4);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(noteLines, margin + 2, y);
+        y += noteLines.length * 4.3 + 4;
+      }
+
+      // --- 6. LAMPIRAN LENGKAP DATABASE KREATOR PERIODE 25 – 24 ---
+      doc.addPage();
+      y = 18;
+      drawSectionTitle(
+        'VI',
+        `LAMPIRAN DATA LENGKAP KREATOR PERIODE ${r.period.label.toUpperCase()} (${r.totalCreators} DATA)`
+      );
+
+      doc.autoTable({
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [
+          [
+            'No',
+            'Username & Nama',
+            'Platform / Niche',
+            'Folls / ER',
+            'Skema & Fee',
+            'Tahapan & Tag',
+            'SOW & Boost',
+            'PIC'
+          ]
+        ],
+        body:
+          r.periodCreators.length > 0
+            ? r.periodCreators.map((c, idx) => {
+                const boosted = (c.videoItems || []).filter((v) => v.isBoosted).length;
+                const vTotal = (c.videoItems || []).length;
+                return [
+                  idx + 1,
+                  `${c.username}\n${c.fullName}${
+                    c.managementType === 'Agency' ? `\n[Agency: ${c.agencyName || '-'}]` : ''
+                  }`,
+                  `${c.platform}\n${c.niche}`,
+                  `${formatCompactNumber(c.followers)}\nER ${c.engagementRate}%`,
+                  c.type === 'KOL Berbayar'
+                    ? `KOL Berbayar\n${formatRupiah(c.rateCard)}`
+                    : `Affiliate\nKomisi ${c.commissionRate}%`,
+                  `${c.category || 'Belum Reach Out'}\n(${(c.tags || []).join(', ') || '-'})`,
+                  `${c.sowType}\nBoost: ${boosted}/${vTotal}`,
+                  c.createdByName || c.createdBy
+                ];
+              })
+            : [
+                [
+                  '-',
+                  'Tidak ada data kreator pada rentang tanggal 25 - 24 ini',
+                  '-',
+                  '-',
+                  '-',
+                  '-',
+                  '-',
+                  '-'
+                ]
+              ],
+        theme: 'grid',
+        styles: { fontSize: 7.4, cellPadding: 2, overflow: 'linebreak', textColor: [30, 41, 59] },
+        headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
+        columnStyles: {
+          0: { cellWidth: 8, halign: 'center' },
+          1: { cellWidth: 34 },
+          2: { cellWidth: 25 },
+          3: { cellWidth: 20 },
+          4: { cellWidth: 26 },
+          5: { cellWidth: 27 },
+          6: { cellWidth: 22 },
+          7: { cellWidth: 20 }
+        }
+      });
+
+      // Kolom Tanda Tangan Pengesahan Direksi
+      y = doc.lastAutoTable.finalY + 12;
+      ensureSpace(34);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(51, 65, 85);
+      doc.text(`Jakarta, ${new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}`, margin, y);
+      y += 5;
+      doc.text('Disusun & Diverifikasi Oleh,', margin, y);
+      doc.text('Mengetahui & Menyetujui,', pageWidth - margin - 55, y);
+      y += 18;
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 23, 42);
+      doc.text(`${currentUser?.name || 'Super Admin'}`, margin, y);
+      doc.text('Direksi PT Andrea Berkat Abadi', pageWidth - margin - 55, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Head of Affiliate & KOL Operations', margin, y + 4);
+      doc.text('Board of Directors', pageWidth - margin - 55, y + 4);
+
+      // Nomor Halaman Footer di Semua Halaman
+      const totalPages = doc.internal.getNumberOfPages();
+      for (let p = 1; p <= totalPages; p++) {
+        doc.setPage(p);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(148, 163, 184);
+        doc.text(
+          `Dokumen Rahasia Internal Direksi PT Andrea Berkat Abadi  •  Periode ${r.period.label}`,
+          margin,
+          pageHeight - 7
+        );
+        doc.text(`Halaman ${p} dari ${totalPages}`, pageWidth - margin - 24, pageHeight - 7);
+      }
+
+      doc.save(
+        `Laporan_Direksi_PT_Andrea_Berkat_Abadi_${r.period.shortPeriodName}.pdf`
+      );
       showToast(
-        'Hubungkan Google Spreadsheet terlebih dahulu agar jadwal kalender tersimpan ke Spreadsheet!',
+        `Laporan Direksi PT Andrea Berkat Abadi (${r.period.label}) berhasil diunduh dalam format .PDF!`,
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      showToast(
+        'Gagal membuat file PDF. Pastikan koneksi internet aktif untuk memuat generator PDF.',
         'warning'
       );
-      setScheduleModalOpen(false);
-      setActiveTab('sheets');
-      return;
+    } finally {
+      setIsGeneratingPdf(false);
     }
-
-    const isPromo = scheduleForm.type === 'Promo';
-    if (isPromo && !isSuperAdmin) {
-      showToast('Hanya Super Admin yang dapat menginput atau mengubah Promo Kreator!', 'warning');
-      return;
-    }
-
-    if (!scheduleForm.date || (!isPromo && !scheduleForm.time)) {
-      showToast('Tanggal dan jam tayang wajib diisi!', 'warning');
-      return;
-    }
-
-    const effectiveEndDate = isPromo
-      ? scheduleForm.endDate || scheduleForm.date
-      : scheduleForm.date;
-
-    if (isPromo && effectiveEndDate < scheduleForm.date) {
-      showToast('Tanggal berakhir promo tidak boleh lebih awal dari tanggal mulai!', 'warning');
-      return;
-    }
-
-    if (isPromo && !scheduleForm.title.trim()) {
-      showToast('Nama campaign / post promo yang berlangsung wajib diisi!', 'warning');
-      return;
-    }
-
-    const isAllCreators = isPromo && scheduleForm.creatorId === 'ALL_CREATORS';
-    const pickedCreator =
-      !isAllCreators && scheduleForm.creatorId !== 'MANUAL'
-        ? creators.find((c) => c.id === scheduleForm.creatorId)
-        : null;
-
-    const finalUsername = isAllCreators
-      ? 'Semua Kreator'
-      : pickedCreator
-      ? pickedCreator.username
-      : formatUsernameDisplay(scheduleForm.customUsername);
-
-    if (!finalUsername) {
-      showToast('Pilih kreator atau ketik username kreator terlebih dahulu!', 'warning');
-      return;
-    }
-
-    const finalFullName = isAllCreators
-      ? 'Seluruh Affiliate & KOL'
-      : pickedCreator
-      ? pickedCreator.fullName
-      : finalUsername;
-    const finalPlatform = pickedCreator
-      ? pickedCreator.platform
-      : scheduleForm.platform || (isPromo ? 'Semua Platform' : 'TikTok');
-    const defaultTitle = isPromo
-      ? 'Campaign Promo Kreator'
-      : scheduleForm.type === 'Live'
-      ? `Live Streaming ${scheduleForm.exclusivity}`
-      : 'Post Konten Video Affiliate';
-
-    const packedExclusivity = isPromo
-      ? `${effectiveEndDate}||${scheduleForm.promoDetail.trim()}`
-      : scheduleForm.exclusivity;
-
-    if (
-      scheduleForm.id &&
-      scheduleForm.source === 'sow' &&
-      pickedCreator &&
-      scheduleForm.sowIndex !== null
-    ) {
-      if (scheduleForm.type === 'Live') {
-        const nextLives = (pickedCreator.liveItems || []).map((lv, idx) =>
-          idx === scheduleForm.sowIndex
-            ? {
-                ...lv,
-                liveDate: scheduleForm.date,
-                liveTime: scheduleForm.time,
-                exclusivity: scheduleForm.exclusivity,
-                status: scheduleForm.status
-              }
-            : lv
-        );
-        handleQuickUpdateCreator(
-          pickedCreator,
-          { liveItems: nextLives },
-          `Jadwal Live ${finalUsername} berhasil diperbarui!`
-        );
-      } else {
-        const nextVideos = (pickedCreator.videoItems || []).map((vd, idx) =>
-          idx === scheduleForm.sowIndex
-            ? {
-                ...vd,
-                postDate: scheduleForm.date,
-                postTime: scheduleForm.time,
-                videoLink: scheduleForm.videoLink || vd.videoLink
-              }
-            : vd
-        );
-        handleQuickUpdateCreator(
-          pickedCreator,
-          { videoItems: nextVideos },
-          `Jadwal Post Video ${finalUsername} berhasil diperbarui!`
-        );
-      }
-    } else if (scheduleForm.id) {
-      const updatedSchedule = {
-        id: scheduleForm.id,
-        creatorId: isAllCreators ? 'ALL_CREATORS' : pickedCreator ? pickedCreator.id : '',
-        username: finalUsername,
-        fullName: finalFullName,
-        platform: finalPlatform,
-        type: scheduleForm.type,
-        date: scheduleForm.date,
-        endDate: effectiveEndDate,
-        time: isPromo ? scheduleForm.time || '00:00' : scheduleForm.time,
-        title: scheduleForm.title.trim() || defaultTitle,
-        promoDetail: isPromo ? scheduleForm.promoDetail.trim() : '',
-        exclusivity: packedExclusivity,
-        videoLink: scheduleForm.videoLink.trim(),
-        status: scheduleForm.status,
-        createdBy: currentUser.username,
-        createdByName: currentUser.name
-      };
-      setCalendarEvents((prev) =>
-        prev.map((item) => (item.id === scheduleForm.id ? updatedSchedule : item))
-      );
-      pushCalendarToGoogleSheet(updatedSchedule);
-      showToast(
-        isPromo
-          ? `Promo "${updatedSchedule.title}" (${formatDateIndoShort(updatedSchedule.date)} - ${formatDateIndoShort(updatedSchedule.endDate)}) berhasil diperbarui!`
-          : `Jadwal ${finalUsername} berhasil diperbarui ke Spreadsheet!`,
-        'success'
-      );
-    } else {
-      const newSchedule = {
-        id: `cal-${Date.now()}`,
-        creatorId: isAllCreators ? 'ALL_CREATORS' : pickedCreator ? pickedCreator.id : '',
-        username: finalUsername,
-        fullName: finalFullName,
-        platform: finalPlatform,
-        type: scheduleForm.type,
-        date: scheduleForm.date,
-        endDate: effectiveEndDate,
-        time: isPromo ? scheduleForm.time || '00:00' : scheduleForm.time,
-        title: scheduleForm.title.trim() || defaultTitle,
-        promoDetail: isPromo ? scheduleForm.promoDetail.trim() : '',
-        exclusivity: packedExclusivity,
-        videoLink: scheduleForm.videoLink.trim(),
-        status: scheduleForm.status,
-        createdBy: currentUser.username,
-        createdByName: currentUser.name
-      };
-      setCalendarEvents((prev) => [...prev, newSchedule]);
-      pushCalendarToGoogleSheet(newSchedule);
-      const promoDaysCount = getDaysBetweenDates(newSchedule.date, newSchedule.endDate).length;
-      showToast(
-        isPromo
-          ? `Promo "${newSchedule.title}" (${promoDaysCount} hari) berhasil dijadwalkan ke Kalender & Spreadsheet!`
-          : `Jadwal ${newSchedule.type} ${finalUsername} (${newSchedule.date} • ${newSchedule.time}) berhasil disimpan ke Spreadsheet!`,
-        'success'
-      );
-    }
-
-    const [yy, mm] = scheduleForm.date.split('-').map(Number);
-    if (yy && mm) {
-      setCalendarMonthDate(new Date(yy, mm - 1, 1));
-    }
-    setSelectedCalendarDate(scheduleForm.date);
-    setScheduleModalOpen(false);
-  };
-
-  const handleToggleScheduleStatus = (ev) => {
-    if (ev.type === 'Promo') {
-      if (!isSuperAdmin) {
-        showToast('Hanya Super Admin yang dapat mengubah status Promo Kreator.', 'warning');
-        return;
-      }
-      const nextPromoStatus = ev.status === 'Selesai' ? 'Promo Aktif' : 'Selesai';
-      setCalendarEvents((prev) =>
-        prev.map((item) => (item.id === ev.id ? { ...item, status: nextPromoStatus } : item))
-      );
-      pushCalendarToGoogleSheet({ ...ev, status: nextPromoStatus });
-      showToast(`Status promo "${ev.title}" diubah menjadi ${nextPromoStatus}!`, 'success');
-      return;
-    }
-
-    const nextStatus = ev.status === 'Sudah Tayang' ? 'Terjadwal' : 'Sudah Tayang';
-    if (ev.source === 'sow') {
-      const targetCreator = creators.find((c) => c.id === ev.creatorId);
-      if (targetCreator && ev.type === 'Live' && Array.isArray(targetCreator.liveItems)) {
-        const nextLives = targetCreator.liveItems.map((lv, idx) =>
-          idx === ev.sowIndex ? { ...lv, status: nextStatus } : lv
-        );
-        handleQuickUpdateCreator(
-          targetCreator,
-          { liveItems: nextLives },
-          `Status jadwal ${ev.username} diubah menjadi ${nextStatus}`
-        );
-      } else {
-        showToast(
-          'Untuk jadwal SOW Video, status otomatis "Sudah Tayang" saat Link Video diisi.',
-          'warning'
-        );
-      }
-      return;
-    }
-
-    setCalendarEvents((prev) =>
-      prev.map((item) => (item.id === ev.id ? { ...item, status: nextStatus } : item))
-    );
-    pushCalendarToGoogleSheet({ ...ev, status: nextStatus });
-    showToast(`Status jadwal ${ev.username} diubah menjadi ${nextStatus}!`, 'success');
-  };
-
-  const handleDeleteSchedule = (ev) => {
-    if (ev.type === 'Promo' && !isSuperAdmin) {
-      showToast('Hanya Super Admin yang dapat menghapus Promo Kreator.', 'warning');
-      setConfirmDeleteScheduleId(null);
-      return;
-    }
-    if (ev.source === 'sow') {
-      const targetCreator = creators.find((c) => c.id === ev.creatorId);
-      if (targetCreator) {
-        if (ev.type === 'Live' && Array.isArray(targetCreator.liveItems)) {
-          const nextLives = targetCreator.liveItems.map((lv, idx) =>
-            idx === ev.sowIndex ? { ...lv, liveDate: '', liveTime: '' } : lv
-          );
-          handleQuickUpdateCreator(
-            targetCreator,
-            { liveItems: nextLives },
-            `Tanggal Live SOW ${ev.username} dikosongkan dari kalender.`
-          );
-        } else if (ev.type === 'Video' && Array.isArray(targetCreator.videoItems)) {
-          const nextVideos = targetCreator.videoItems.map((vd, idx) =>
-            idx === ev.sowIndex ? { ...vd, postDate: '', postTime: '' } : vd
-          );
-          handleQuickUpdateCreator(
-            targetCreator,
-            { videoItems: nextVideos },
-            `Tanggal Post Video SOW ${ev.username} dikosongkan dari kalender.`
-          );
-        }
-      }
-    } else {
-      setCalendarEvents((prev) => prev.filter((item) => item.id !== ev.id));
-      deleteCalendarFromGoogleSheet(ev.id);
-      showToast(`Jadwal ${ev.username} dihapus dari kalender & Spreadsheet.`, 'warning');
-    }
-    setConfirmDeleteScheduleId(null);
   };
 
   // ============================================================================
@@ -3074,6 +4432,17 @@ export default function App() {
           label: 'Database Kreator',
           icon: Database,
           badge: creators.length
+        },
+        {
+          id: 'reminders',
+          label: 'Reminder 14 Hari',
+          icon: Bell,
+          badge: overdueReminders.length,
+          highlight: overduePaidKolReminders.length > 0,
+          badgeStyle:
+            overdueReminders.length > 0
+              ? 'bg-amber-50 text-amber-700'
+              : 'bg-slate-100 text-slate-600'
         }
       ]
     },
@@ -3115,6 +4484,19 @@ export default function App() {
       ]
     },
     {
+      title: 'Kategori Tahapan',
+      items: CREATOR_CATEGORY_CONFIG.map((catItem) => ({
+        id: catItem.tabId,
+        label: catItem.category,
+        icon: Tag,
+        emoji: catItem.emoji,
+        badge: creators.filter(
+          (c) => (c.category || 'Belum Reach Out') === catItem.category
+        ).length,
+        badgeStyle: catItem.badgeClass
+      }))
+    },
+    {
       title: isSuperAdmin ? 'Sistem & Super Admin' : 'Integrasi Sistem',
       items: [
         ...(isSuperAdmin
@@ -3125,6 +4507,11 @@ export default function App() {
                 icon: ShieldCheck,
                 badge: pendingKolList.length,
                 highlight: pendingKolList.length > 0
+              },
+              {
+                id: 'director_report',
+                label: 'Laporan Direksi (PDF)',
+                icon: Award
               }
             ]
           : []),
@@ -3363,6 +4750,32 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2">
+              {overdueReminders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (overduePaidKolReminders.length > 0) {
+                      setPaidKolWarningOpen(true);
+                    } else {
+                      setActiveTab('reminders');
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 border transition ${
+                    overduePaidKolReminders.length > 0
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                  }`}
+                  title="Lihat kreator >= 14 hari yang belum input Link Video / Jadwal Live"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>
+                    {overduePaidKolReminders.length > 0
+                      ? `${overduePaidKolReminders.length} KOL Berbayar >14H`
+                      : `${overdueReminders.length} Reminder >14H`}
+                  </span>
+                </button>
+              )}
+
               {sheetConfig.webhookUrl ? (
                 <button
                   type="button"
@@ -3513,27 +4926,27 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            TAB 1: RINGKASAN DASHBOARD & TARGET BULANAN STAFF
+            TAB 1: DASHBOARD RINGKASAN & TARGET BULANAN STAFF
         ==================================================================== */}
         {activeTab === 'dashboard' && (
           <div className="space-y-5">
-            {/* Header Filter Waktu: Per Hari, Per Minggu, Per Bulan, Per Tahun */}
+            {/* Filter Periode Waktu */}
             <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-semibold text-slate-900">
-                  Ringkasan Eksekutif Affiliate & KOL
+                  Ringkasan Performa Database & Target Bulanan
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Filter ringkasan performa database per hari, minggu, bulan, atau tahun
+                  Pantau akuisisi Affiliator & KOL secara real-time berdasarkan rentang waktu
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
                 {[
-                  { id: 'day', label: 'Per Hari' },
-                  { id: 'week', label: 'Per Minggu' },
-                  { id: 'month', label: 'Per Bulan' },
-                  { id: 'year', label: 'Per Tahun' }
+                  { id: 'day', label: 'Hari Ini' },
+                  { id: 'week', label: 'Minggu Ini' },
+                  { id: 'month', label: 'Bulan Ini' },
+                  { id: 'year', label: 'Tahun Ini' }
                 ].map((tf) => (
                   <button
                     key={tf.id}
@@ -3551,203 +4964,198 @@ export default function App() {
               </div>
             </div>
 
-            {/* Kartu KPI Minimalist SaaS */}
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5">
-              <div className="p-4 rounded-2xl bg-white border border-slate-200">
-                <p className="text-[11px] font-medium text-slate-500">Total Kreator</p>
-                <p className="text-2xl font-semibold text-slate-900 mt-1">
-                  {dashboardStats.total}
+            {/* 6 Kartu KPI Utama */}
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-500">Total Kreator Masuk</span>
+                  <Users className="w-4 h-4 text-slate-400" />
+                </div>
+                <p className="text-2xl font-semibold text-slate-900">
+                  {dashboardStats.total.toLocaleString('id-ID')}
                 </p>
-                <p className="text-[10px] text-slate-400 mt-1">Sesuai periode terpilih</p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-white border border-slate-200">
-                <p className="text-[11px] font-medium text-slate-500">Affiliate Komisi</p>
-                <p className="text-2xl font-semibold text-slate-900 mt-1">
-                  {dashboardStats.affiliates}
-                </p>
-                <p className="text-[10px] text-emerald-600 mt-1">Langsung aktif</p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-white border border-slate-200">
-                <p className="text-[11px] font-medium text-slate-500">KOL Approved</p>
-                <p className="text-2xl font-semibold text-slate-900 mt-1">
-                  {dashboardStats.paidApproved}
-                </p>
-                <p className="text-[10px] text-amber-600 mt-1">
-                  {dashboardStats.pendingReview} menunggu review
+                <p className="text-[11px] text-slate-500">
+                  {dashboardStats.affiliates} Affiliate • {dashboardStats.paidApproved} KOL Approved
                 </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white border border-slate-200">
-                <p className="text-[11px] font-medium text-slate-500">Potensi Reach</p>
-                <p className="text-2xl font-semibold text-slate-900 mt-1">
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-500">Total Potensi Reach</span>
+                  <TrendingUp className="w-4 h-4 text-slate-400" />
+                </div>
+                <p className="text-2xl font-semibold text-slate-900">
                   {formatCompactNumber(dashboardStats.totalReach)}
                 </p>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Rata-rata ER {dashboardStats.avgEr}%
+                <p className="text-[11px] text-emerald-600 font-medium">
+                  Rata-rata ER: {dashboardStats.avgEr}%
                 </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white border border-slate-200">
-                <p className="text-[11px] font-medium text-slate-500">Estimasi GMV</p>
-                <p className="text-lg font-semibold text-slate-900 mt-1.5 truncate">
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-500">Estimasi GMV Bulanan</span>
+                  <DollarSign className="w-4 h-4 text-slate-400" />
+                </div>
+                <p className="text-lg sm:text-xl font-semibold text-slate-900 truncate">
                   {formatRupiah(dashboardStats.totalEstGmv)}
                 </p>
-                <p className="text-[10px] text-slate-400 mt-1">Akumulasi potensi</p>
+                <p className="text-[11px] text-slate-500">
+                  Akumulasi proyeksi penjualan kreator
+                </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white border border-slate-200">
-                <p className="text-[11px] font-medium text-slate-500">⚡ Video Boost Ads</p>
-                <p className="text-2xl font-semibold text-slate-900 mt-1">
-                  {dashboardStats.boostedVideos}
-                  <span className="text-xs font-normal text-slate-400">
-                    /{dashboardStats.totalVideos}
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-500">Video & Boost Ads</span>
+                  <Zap className="w-4 h-4 text-amber-500" />
+                </div>
+                <p className="text-2xl font-semibold text-slate-900">
+                  {dashboardStats.boostedVideos}{' '}
+                  <span className="text-xs font-normal text-slate-500">
+                    / {dashboardStats.totalVideos} Video
                   </span>
                 </p>
-                <p className="text-[10px] text-slate-400 mt-1">Ditandai Super Admin</p>
+                <p className="text-[11px] text-amber-700">
+                  ⚡ Konten telah ditandai Boost Ads
+                </p>
+              </div>
+
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-500">Antrean Review KOL</span>
+                  <Clock className="w-4 h-4 text-slate-400" />
+                </div>
+                <p className="text-2xl font-semibold text-slate-900">
+                  {dashboardStats.pendingReview}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Menunggu persetujuan Super Admin
+                </p>
+              </div>
+
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-500">SLA Reminder ≥ 14 Hari</span>
+                  <Bell className="w-4 h-4 text-rose-500" />
+                </div>
+                <p className="text-2xl font-semibold text-slate-900">
+                  {overdueReminders.length}
+                </p>
+                <p className="text-[11px] text-rose-600">
+                  {overduePaidKolReminders.length} KOL Berbayar • {overdueAffiliateReminders.length} Affiliate
+                </p>
               </div>
             </div>
 
-            {/* Funnel Pipeline Sample + Leaderboard Target Bulanan Staff */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Funnel Pipeline */}
-              <div className="lg:col-span-6 bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                      <Package className="w-4 h-4 text-slate-500" />
-                      Funnel Tahap Sample & Konten
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Progres pengiriman produk sampel hingga konten tayang
-                    </p>
-                  </div>
+            {/* Pencapaian Target Bulanan Staff */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Target className="w-4 h-4 text-slate-700" />
+                  <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                    Pencapaian Target Bulanan Tim Staff ({BULAN_INDO[new Date().getMonth()]}{' '}
+                    {new Date().getFullYear()})
+                  </h3>
+                </div>
+                {isSuperAdmin && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setDbViewMode('kanban');
-                      setActiveTab('database');
-                    }}
-                    className="text-[11px] font-medium text-slate-700 hover:text-slate-900 hover:underline"
+                    onClick={() => setActiveTab('settings')}
+                    className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
                   >
-                    Buka Kanban →
+                    Atur Target Staff →
                   </button>
-                </div>
-
-                <div className="space-y-3">
-                  {SAMPLE_PIPELINE.map((stage) => {
-                    const count = creators.filter((c) => c.sampleStatus === stage).length;
-                    const pct =
-                      creators.length > 0 ? Math.round((count / creators.length) * 100) : 0;
-                    return (
-                      <div key={stage} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium text-slate-700">{stage}</span>
-                          <span className="font-semibold text-slate-900">
-                            {count} kreator ({pct}%)
-                          </span>
-                        </div>
-                        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-slate-800 transition-all"
-                            style={{ width: `${Math.max(pct, count > 0 ? 6 : 0)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                )}
               </div>
 
-              {/* Target Bulanan Staff */}
-              <div className="lg:col-span-6 bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                      <Target className="w-4 h-4 text-slate-500" />
-                      Pencapaian Target Bulanan Staff ({BULAN_INDO[new Date().getMonth()]})
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Dihitung dari jumlah kreator valid yang diinput bulan ini
-                    </p>
-                  </div>
-                  {isSuperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('settings')}
-                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-[11px]"
-                    >
-                      Set Target
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-3">
-                  {staffMonthlyProgress.map((st, idx) => {
-                    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '•';
-                    return (
-                      <div
-                        key={st.id}
-                        className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-2"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm">{medal}</span>
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900">
-                                {st.name}{' '}
-                                <span className="text-[10px] font-normal text-slate-400">
-                                  (@{st.username})
-                                </span>
-                              </p>
-                            </div>
-                          </div>
-                          <span className="text-xs font-semibold text-slate-700">
-                            {st.achieved} / {st.target} Kreator ({st.pct}%)
-                          </span>
-                        </div>
-                        <div className="w-full h-2 rounded-full bg-slate-200/70 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-slate-900 transition-all"
-                            style={{ width: `${Math.max(st.pct, st.achieved > 0 ? 6 : 0)}%` }}
-                          />
-                        </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {staffMonthlyProgress.map((st, idx) => (
+                  <div
+                    key={st.id}
+                    className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900">
+                          {idx === 0 ? '🥇 ' : idx === 1 ? '🥈 ' : idx === 2 ? '🥉 ' : ''}
+                          {st.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500">@{st.username}</p>
                       </div>
-                    );
-                  })}
-                </div>
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-xs font-semibold text-slate-800">
+                        {st.pct}%
+                      </span>
+                    </div>
+
+                    <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-slate-900 rounded-full transition-all duration-500"
+                        style={{ width: `${st.pct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-600">
+                      <span>
+                        Tercapai: <strong>{st.achieved.toLocaleString('id-ID')}</strong>
+                      </span>
+                      <span>
+                        Target: <strong>{st.target.toLocaleString('id-ID')}</strong>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Ringkasan Pipeline Kategori Tahapan */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                  Distribusi Kategori Tahapan Kerjasama
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('database')}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                >
+                  Lihat Semua Database →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                {CREATOR_CATEGORY_CONFIG.map((cat) => {
+                  const count = creators.filter(
+                    (c) => (c.category || 'Belum Reach Out') === cat.category
+                  ).length;
+                  return (
+                    <button
+                      key={cat.tabId}
+                      type="button"
+                      onClick={() => setActiveTab(cat.tabId)}
+                      className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left transition space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-base">{cat.emoji}</span>
+                        <span className="text-sm font-semibold text-slate-900">{count}</span>
+                      </div>
+                      <p className="text-[11px] font-medium text-slate-700 truncate">
+                        {cat.category}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            TAB 2: FORMULIR INPUT AFFILIATE & PENGAJUAN KOL BERBAYAR
+            TAB 2: FORM INPUT AFFILIATE / KOL + AI SMART PASTE SCREENSHOT
         ==================================================================== */}
         {activeTab === 'input' && (
-          <div className="max-w-4xl mx-auto bg-white rounded-2xl p-5 sm:p-7 border border-slate-200">
-            <div className="pb-4 mb-5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[10px]">
-                    SISTEM ANTI-DOUBLE AKTIF
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[10px] inline-flex items-center gap-1">
-                    <Wand2 className="w-3 h-3 text-slate-500" />
-                    AI SMART PASTE SCREENSHOT
-                  </span>
-                </div>
-                <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-1.5">
-                  Input Data Profil Affiliate & KOL
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Cukup <strong>Paste (Ctrl + V)</strong> gambar screenshot profil kreator di halaman ini untuk isi otomatis dengan AI, atau lengkapi manual.
-                </p>
-              </div>
-            </div>
-
-            {/* AREA AI SMART PASTE SCREENSHOT PROFIL */}
+          <div className="max-w-4xl mx-auto space-y-5">
+            {/* Kotak AI Smart Paste Screenshot Profil */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -3757,156 +5165,124 @@ export default function App() {
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDraggingImage(false);
-                const droppedFile = e.dataTransfer?.files?.[0];
-                if (droppedFile) processPastedProfileImage(droppedFile);
+                const file = e.dataTransfer?.files?.[0];
+                if (file) processPastedProfileImage(file);
               }}
-              className={`mb-6 p-4 sm:p-5 rounded-xl border border-dashed transition ${
+              className={`bg-white rounded-2xl p-5 sm:p-6 border-2 border-dashed transition space-y-4 ${
                 isDraggingImage
-                  ? 'border-slate-900 bg-slate-100'
-                  : aiScanState.isScanning
-                  ? 'border-slate-400 bg-slate-50'
-                  : 'border-slate-300 bg-slate-50/70 hover:border-slate-400'
+                  ? 'border-indigo-500 bg-indigo-50/40'
+                  : 'border-slate-300 hover:border-slate-400'
               }`}
             >
-              <input
-                ref={screenshotInputRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) processPastedProfileImage(file);
-                  e.target.value = '';
-                }}
-                className="hidden"
-              />
-
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                    {aiScanState.isScanning ? (
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    ) : (
-                      <Camera className="w-5 h-5" />
-                    )}
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                    <Wand2 className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        Auto-Fill dari Screenshot Profil (Tinggal Paste)
-                      </h3>
-                      <span className="px-2 py-0.5 rounded-md bg-white text-slate-600 border border-slate-200 font-medium text-[10px]">
-                        Ctrl + V / Cmd + V
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                        AI Smart Paste Screenshot Profil Kreator
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[10px]">
+                        AUTO-FILL AI
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                      Screenshot tampilan profil TikTok / Instagram / YouTube / Shopee kreator (seperti nama, username, followers, likes & bio), lalu langsung tekan <strong>Ctrl + V</strong> di mana saja pada halaman ini.
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Cukup tekan <strong>Ctrl + V (Paste)</strong> tangkapan layar profil TikTok / Instagram / Shopee / YouTube di halaman ini, AI akan otomatis membaca Username, Nama, Followers, Niche & Bio ke kolom formulir!
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={screenshotInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) processPastedProfileImage(file);
+                      e.target.value = '';
+                    }}
+                  />
                   <button
                     type="button"
-                    disabled={aiScanState.isScanning}
                     onClick={handleReadClipboardButton}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
                   >
-                    <Wand2 className="w-3.5 h-3.5 text-slate-500" />
-                    Paste Clipboard
+                    <Camera className="w-3.5 h-3.5" /> Paste Clipboard
                   </button>
                   <button
                     type="button"
-                    disabled={aiScanState.isScanning}
                     onClick={() => screenshotInputRef.current?.click()}
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs inline-flex items-center gap-1.5"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    Pilih Gambar
+                    <Upload className="w-3.5 h-3.5" /> Pilih Gambar
                   </button>
                 </div>
               </div>
 
-              {/* Preview & Hasil Ekstraksi AI */}
-              {(aiScanState.previewUrl || aiScanState.isScanning || aiScanState.error) && (
-                <div className="mt-4 pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-start gap-4">
-                  {aiScanState.previewUrl && (
-                    <div className="relative group shrink-0">
-                      <img
-                        src={aiScanState.previewUrl}
-                        alt="Preview Screenshot Profil"
-                        className="w-full sm:w-48 h-28 object-cover object-left-top rounded-xl border border-slate-200 bg-white"
-                      />
-                      {!aiScanState.isScanning && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAiScanState({
-                              isScanning: false,
-                              previewUrl: '',
-                              extractedSummary: null,
-                              error: ''
-                            })
-                          }
-                          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-sm hover:bg-slate-700"
-                          title="Hapus gambar screenshot"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
+              {aiScanState.isScanning && (
+                <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center gap-3 text-xs font-medium text-indigo-900">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+                  <span>
+                    Wahyu AI sedang membaca gambar screenshot profil dan mengisi kolom formulir secara otomatis...
+                  </span>
+                </div>
+              )}
 
-                  <div className="flex-1 space-y-2">
-                    {aiScanState.isScanning && (
-                      <div className="p-3 rounded-xl bg-white border border-slate-200 flex items-center gap-2.5 text-xs font-medium text-slate-700">
-                        <Loader2 className="w-4 h-4 text-slate-600 animate-spin shrink-0" />
-                        <span>
-                          Wahyu AI sedang memindai username, nama, followers, platform, niche & bio dari gambar...
-                        </span>
-                      </div>
-                    )}
+              {aiScanState.error && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                  {aiScanState.error}
+                </div>
+              )}
 
-                    {aiScanState.error && (
-                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2">
-                        <AlertTriangle className="w-4 h-4 shrink-0" />
-                        <span>{aiScanState.error}</span>
-                      </div>
-                    )}
-
-                    {!aiScanState.isScanning && aiScanState.extractedSummary && (
-                      <div className="p-3.5 rounded-xl bg-white border border-emerald-200 space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>Data Berhasil Diekstrak & Diisi Otomatis ke Kolom di Bawah:</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {aiScanState.extractedSummary.fields.map((item, idx) => (
-                            <span
-                              key={idx}
-                              className="px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-medium"
-                            >
-                              ✓ {item}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+              {aiScanState.extractedSummary && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-emerald-900">
+                      ✅ Berhasil mengekstrak {aiScanState.extractedSummary.fields.length} atribut profil:
+                    </p>
+                    <p className="text-[11px] text-emerald-800">
+                      {aiScanState.extractedSummary.fields.join(' • ')}
+                    </p>
                   </div>
+                  {aiScanState.previewUrl && (
+                    <img
+                      src={aiScanState.previewUrl}
+                      alt="Preview Screenshot"
+                      className="h-14 w-auto rounded-lg border border-emerald-200 object-cover"
+                    />
+                  )}
                 </div>
               )}
             </div>
 
-            <form onSubmit={handleSubmitCreator} className="space-y-6">
-              {/* BAGIAN 1: IDENTITAS & DETEKSI ANTI-DOUBLE USERNAME */}
-              <div className="p-4 sm:p-5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-4">
-                <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                  1. Identitas Utama & Kontak Pengiriman Sample
+            {/* Form Utama Input Affiliate / KOL */}
+            <form
+              onSubmit={handleSubmitCreator}
+              className="bg-white rounded-2xl p-5 sm:p-7 border border-slate-200 space-y-6"
+            >
+              <div className="pb-4 border-b border-slate-200/80">
+                <h2 className="text-base sm:text-lg font-semibold text-slate-900">
+                  Formulir Pendaftaran Affiliate & KOL Baru
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Lengkapi detail profil, metrik performa, skema kerjasama, serta Scope of Work (Video / Live)
+                </p>
+              </div>
+
+              {/* Bagian 1: Identitas & Deteksi Anti-Double */}
+              <div className="space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  1. Identitas Kreator & Validasi Anti-Double Username
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Username Akun (@) *
+                      Username Media Sosial *
                     </label>
                     <input
                       type="text"
@@ -3915,36 +5291,34 @@ export default function App() {
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, username: e.target.value })
                       }
-                      placeholder="Contoh: @nabilaskincare"
-                      className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-medium outline-none transition ${
+                      placeholder="Contoh: @kai.sptraa"
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-medium outline-none ${
                         duplicateCreatorMatch
-                          ? 'bg-rose-50 border-rose-400 text-rose-800'
-                          : 'bg-white border-slate-200 focus:border-slate-400'
+                          ? 'bg-rose-50 border-rose-400 text-rose-900'
+                          : 'bg-slate-50 border-slate-200 focus:bg-white focus:border-slate-400'
                       }`}
                     />
                     {duplicateCreatorMatch ? (
-                      <div className="mt-1.5 space-y-1">
-                        <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                          Username {duplicateCreatorMatch.username} sudah terdaftar ({duplicateCreatorMatch.fullName})! Sistem mengunci tombol simpan.
-                        </p>
-                        {(duplicateCreatorMatch.tags || []).includes('Blacklist') && (
-                          <p className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold inline-flex items-center gap-1">
-                            🚫 PERINGATAN: Kreator ini berada di daftar BLACKLIST!
-                          </p>
-                        )}
+                      <div className="mt-1.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700 font-medium flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Username Ganda Terdeteksi!</strong> Akun{' '}
+                          <strong>{duplicateCreatorMatch.username}</strong> ({duplicateCreatorMatch.fullName}) sudah terdaftar oleh{' '}
+                          <strong>{duplicateCreatorMatch.createdByName}</strong>.
+                        </span>
                       </div>
-                    ) : creatorForm.username.trim() ? (
-                      <p className="text-[11px] font-medium text-emerald-600 mt-1.5 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        Username belum ada di database (Aman diinput)
-                      </p>
-                    ) : null}
+                    ) : (
+                      normalizeUsername(creatorForm.username) && (
+                        <p className="text-[11px] text-emerald-600 font-medium mt-1">
+                          ✓ Username tersedia & belum terdaftar di database
+                        </p>
+                      )
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Nama Lengkap Kreator *
+                      Nama Lengkap / Nama Panggung *
                     </label>
                     <input
                       type="text"
@@ -3953,23 +5327,23 @@ export default function App() {
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, fullName: e.target.value })
                       }
-                      placeholder="Nama asli kreator / PIC"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 focus:border-slate-400 text-xs font-medium outline-none"
+                      placeholder="Contoh: Meidinti Ayu Ramadhani"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-400 text-xs font-medium outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Platform Utama
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Platform Utama *
                     </label>
                     <select
                       value={creatorForm.platform}
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, platform: e.target.value })
                       }
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                     >
                       {PLATFORMS.map((p) => (
                         <option key={p} value={p}>
@@ -3980,15 +5354,15 @@ export default function App() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Niche Konten
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Niche Konten *
                     </label>
                     <select
                       value={creatorForm.niche}
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, niche: e.target.value })
                       }
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                     >
                       {NICHES.map((n) => (
                         <option key={n} value={n}>
@@ -3999,24 +5373,106 @@ export default function App() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Gender / Akun
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Level Affiliate (1 - 8)
+                    </label>
+                    <select
+                      value={creatorForm.affiliateLevel}
+                      onChange={(e) =>
+                        setCreatorForm({
+                          ...creatorForm,
+                          affiliateLevel: Number(e.target.value)
+                        })
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold outline-none"
+                    >
+                      {AFFILIATE_LEVELS.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          Level {lvl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Tipe Manajemen: Perorangan / Agency */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Tipe Kreator (Perorangan / Agency) *
+                    </label>
+                    <select
+                      value={creatorForm.managementType}
+                      onChange={(e) =>
+                        setCreatorForm({
+                          ...creatorForm,
+                          managementType: e.target.value,
+                          agencyName:
+                            e.target.value === 'Agency' ? creatorForm.agencyName : ''
+                        })
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
+                    >
+                      <option value="Perorangan">👤 Perorangan (Direct Creator)</option>
+                      <option value="Agency">🏢 Agency / MCN</option>
+                    </select>
+                  </div>
+
+                  {creatorForm.managementType === 'Agency' && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-800 mb-1">
+                        Nama Agency / Management *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={creatorForm.agencyName}
+                        onChange={(e) =>
+                          setCreatorForm({ ...creatorForm, agencyName: e.target.value })
+                        }
+                        placeholder="Masukkan nama Agency / MCN yang menaungi kreator..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-indigo-50/40 border border-indigo-200 focus:bg-white focus:border-indigo-400 text-xs font-medium outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Gender / Tipe Akun
                     </label>
                     <select
                       value={creatorForm.gender}
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, gender: e.target.value })
                       }
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                     >
                       <option value="Wanita">Wanita</option>
                       <option value="Pria">Pria</option>
                       <option value="Pasangan / Family">Pasangan / Family</option>
                     </select>
                   </div>
+                </div>
 
+                {/* Kontak & Alamat Pengiriman Sample */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Nomor WhatsApp *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={creatorForm.whatsapp}
+                      onChange={(e) =>
+                        setCreatorForm({ ...creatorForm, whatsapp: e.target.value })
+                      }
+                      placeholder="0812xxxxxxxx"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
                       Kota / Domisili
                     </label>
                     <input
@@ -4025,30 +5481,13 @@ export default function App() {
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, city: e.target.value })
                       }
-                      placeholder="Jakarta / Bandung..."
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Nomor WhatsApp Aktif
-                    </label>
-                    <input
-                      type="text"
-                      value={creatorForm.whatsapp}
-                      onChange={(e) =>
-                        setCreatorForm({ ...creatorForm, whatsapp: e.target.value })
-                      }
-                      placeholder="0812xxxxxxxx"
-                      className="w-full px-3.5 py-2 rounded-lg bg-white border border-slate-200 text-xs outline-none"
+                      placeholder="Contoh: Jakarta Selatan"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Email Kolaborasi (Opsional)
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Email (Opsional)
                     </label>
                     <input
                       type="email"
@@ -4057,13 +5496,13 @@ export default function App() {
                         setCreatorForm({ ...creatorForm, email: e.target.value })
                       }
                       placeholder="kreator@email.com"
-                      className="w-full px-3.5 py-2 rounded-lg bg-white border border-slate-200 text-xs outline-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Alamat Lengkap Pengiriman Sample Produk
                   </label>
                   <textarea
@@ -4072,203 +5511,232 @@ export default function App() {
                     onChange={(e) =>
                       setCreatorForm({ ...creatorForm, shippingAddress: e.target.value })
                     }
-                    placeholder="Jalan, nomor rumah, kelurahan, kecamatan, kota, kode pos..."
-                    className="w-full px-3.5 py-2 rounded-lg bg-white border border-slate-200 text-xs outline-none"
+                    placeholder="Jalan, Nomor Rumah, RT/RW, Kelurahan, Kecamatan, Kota/Kabupaten, Kode Pos..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                   />
                 </div>
               </div>
 
-              {/* BAGIAN 2: METRIK PERFORMA & TIER OTOMATIS */}
-              <div className="p-4 sm:p-5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                    2. Metrik Performa Akun
-                  </h3>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold border ${
-                      getCreatorTier(creatorForm.followers).badge
-                    }`}
-                  >
-                    Auto-Tier: {getCreatorTier(creatorForm.followers).label}
-                  </span>
-                </div>
+              {/* Bagian 2: Metrik Performa & Multiple Sample Produk */}
+              <div className="space-y-4 pt-4 border-t border-slate-200/80">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  2. Metrik Performa & Sample Produk
+                </h3>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
                       Jumlah Followers *
                     </label>
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="numeric"
                       required
-                      value={creatorForm.followers}
+                      value={formatThousandInput(creatorForm.followers)}
                       onChange={(e) =>
-                        setCreatorForm({ ...creatorForm, followers: e.target.value })
+                        setCreatorForm({
+                          ...creatorForm,
+                          followers: parseThousandInput(e.target.value)
+                        })
                       }
-                      placeholder="50000"
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
+                      placeholder="Contoh: 50.800"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs font-semibold outline-none"
                     />
+                    {Number(creatorForm.followers) > 0 && (
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Auto-Tier: <strong>{getCreatorTier(creatorForm.followers).label}</strong>
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Rata-rata Views
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Rata-rata Views / Konten
                     </label>
                     <input
-                      type="number"
-                      min={0}
-                      value={creatorForm.avgViews}
+                      type="text"
+                      inputMode="numeric"
+                      value={formatThousandInput(creatorForm.avgViews)}
                       onChange={(e) =>
-                        setCreatorForm({ ...creatorForm, avgViews: e.target.value })
+                        setCreatorForm({
+                          ...creatorForm,
+                          avgViews: parseThousandInput(e.target.value)
+                        })
                       }
-                      placeholder="15000"
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
+                      placeholder="Contoh: 15.000"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs font-semibold outline-none"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Engagement Rate (%)
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Engagement Rate / ER (%)
                     </label>
                     <input
                       type="number"
                       step="0.1"
-                      min={0}
                       value={creatorForm.engagementRate}
                       onChange={(e) =>
                         setCreatorForm({ ...creatorForm, engagementRate: e.target.value })
                       }
-                      placeholder="4.5"
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Est. GMV Bulanan (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={creatorForm.estMonthlyGmv}
-                      onChange={(e) =>
-                        setCreatorForm({ ...creatorForm, estMonthlyGmv: e.target.value })
-                      }
-                      placeholder="25000000"
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
+                      placeholder="Contoh: 4.5"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs font-semibold outline-none"
                     />
                   </div>
                 </div>
+
+                {/* Input Multiple Sample Produk */}
+                <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200">
+                  <MultipleSampleProductsEditor
+                    samples={creatorForm.sampleProducts}
+                    onChange={(nextSamples) =>
+                      setCreatorForm({ ...creatorForm, sampleProducts: nextSamples })
+                    }
+                  />
+                </div>
               </div>
 
-              {/* BAGIAN 3: SKEMA KERJASAMA (AFFILIATE VS KOL BERBAYAR) */}
-              <div className="p-4 sm:p-5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-4">
-                <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                  3. Skema Kerjasama (Affiliate Gratis / KOL Berbayar)
+              {/* Bagian 3: Skema Affiliate vs KOL Berbayar + GMV 3 Bulan Terakhir */}
+              <div className="space-y-4 pt-4 border-t border-slate-200/80">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  3. Skema Kerjasama (Affiliate Komisi vs KOL Berbayar)
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setCreatorForm({ ...creatorForm, type: 'Affiliate' })}
-                    className={`p-3.5 rounded-xl border text-left transition ${
-                      creatorForm.type === 'Affiliate'
-                        ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <p className={`text-xs font-semibold ${creatorForm.type === 'Affiliate' ? 'text-white' : 'text-slate-900'}`}>
-                      🤝 Affiliate (Komisi / Free Sample)
-                    </p>
-                    <p className={`text-[10px] mt-0.5 ${creatorForm.type === 'Affiliate' ? 'text-slate-300' : 'text-slate-500'}`}>
-                      Langsung masuk database aktif tanpa perlu menunggu approval biaya
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setCreatorForm({ ...creatorForm, type: 'KOL Berbayar' })}
-                    className={`p-3.5 rounded-xl border text-left transition ${
-                      creatorForm.type === 'KOL Berbayar'
-                        ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <p className={`text-xs font-semibold ${creatorForm.type === 'KOL Berbayar' ? 'text-white' : 'text-slate-900'}`}>
-                      💎 KOL Berbayar (Paid Endorse / Fee)
-                    </p>
-                    <p className={`text-[10px] mt-0.5 ${creatorForm.type === 'KOL Berbayar' ? 'text-slate-300' : 'text-slate-500'}`}>
-                      {isSuperAdmin
-                        ? 'Sebagai Super Admin, input KOL Berbayar langsung disetujui'
-                        : 'Diajukan ke Super Admin untuk review persetujuan budget'}
-                    </p>
-                  </button>
+                  {[
+                    {
+                      id: 'Affiliate',
+                      title: '🤝 Affiliate (Free Sample + Komisi)',
+                      desc: 'Langsung masuk ke Database Aktif tanpa perlu persetujuan fee'
+                    },
+                    {
+                      id: 'KOL Berbayar',
+                      title: '💎 KOL Berbayar (Rate Card + GMV 3 Bulan)',
+                      desc: isSuperAdmin
+                        ? 'Input langsung KOL Berbayar sebagai Super Admin'
+                        : 'Otomatis masuk ke Meja Review Super Admin untuk persetujuan biaya'
+                    }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCreatorForm({ ...creatorForm, type: opt.id })}
+                      className={`p-3.5 rounded-xl border text-left transition ${
+                        creatorForm.type === opt.id
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <p
+                        className={`text-xs font-semibold ${
+                          creatorForm.type === opt.id ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        {opt.title}
+                      </p>
+                      <p
+                        className={`text-[11px] mt-0.5 ${
+                          creatorForm.type === opt.id ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {opt.desc}
+                      </p>
+                    </button>
+                  ))}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Komisi Affiliate (%)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={creatorForm.commissionRate}
-                      onChange={(e) =>
-                        setCreatorForm({ ...creatorForm, commissionRate: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-medium outline-none"
-                    />
-                  </div>
-
-                  {creatorForm.type === 'KOL Berbayar' && (
+                {creatorForm.type === 'Affiliate' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
-                      <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                        Biaya / Rate Card KOL (Rp) *
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Persentase Komisi Affiliate (%)
                       </label>
                       <input
                         type="number"
-                        required
-                        min={1000}
-                        value={creatorForm.rateCard}
+                        min={1}
+                        max={100}
+                        value={creatorForm.commissionRate}
                         onChange={(e) =>
-                          setCreatorForm({ ...creatorForm, rateCard: e.target.value })
+                          setCreatorForm({ ...creatorForm, commissionRate: e.target.value })
                         }
-                        placeholder="Contoh: 1500000"
-                        className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-semibold outline-none"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold outline-none"
                       />
-                      {Number(creatorForm.rateCard) > 0 && Number(creatorForm.avgViews) > 0 && (
-                        <p className="text-[10px] font-medium text-slate-600 mt-1">
-                          Estimasi CPM: {formatRupiah(calculateCPM(creatorForm.rateCard, creatorForm.avgViews))} / 1.000 views
-                        </p>
-                      )}
                     </div>
-                  )}
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Estimasi GMV Bulanan (Rp)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatThousandInput(creatorForm.estMonthlyGmv)}
+                        onChange={(e) =>
+                          setCreatorForm({
+                            ...creatorForm,
+                            estMonthlyGmv: parseThousandInput(e.target.value)
+                          })
+                        }
+                        placeholder="Contoh: 25.000.000"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold outline-none"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Pengajuan Biaya / Rate Card KOL (Rp) *
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          value={formatThousandInput(creatorForm.rateCard)}
+                          onChange={(e) =>
+                            setCreatorForm({
+                              ...creatorForm,
+                              rateCard: parseThousandInput(e.target.value)
+                            })
+                          }
+                          placeholder="Contoh: 1.500.000"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Komisi Tambahan (%)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={creatorForm.commissionRate}
+                          onChange={(e) =>
+                            setCreatorForm({ ...creatorForm, commissionRate: e.target.value })
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold outline-none"
+                        />
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Produk Sample & Tahap
-                    </label>
-                    <input
-                      type="text"
-                      value={creatorForm.sampleProduct}
-                      onChange={(e) =>
-                        setCreatorForm({ ...creatorForm, sampleProduct: e.target.value })
+                    {/* Input Data GMV 3 Bulan Terakhir Per Bulan */}
+                    <GmvThreeMonthsEditor
+                      gmvHistory={creatorForm.gmvHistory}
+                      onChange={(nextHistory) =>
+                        setCreatorForm({ ...creatorForm, gmvHistory: nextHistory })
                       }
-                      placeholder="Nama produk yang dikirim..."
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs outline-none"
                     />
                   </div>
-                </div>
+                )}
               </div>
 
-              {/* BAGIAN 4: SCOPE OF WORK (VIDEO / LIVE / VIDEO & LIVE) */}
-              <div className="p-4 sm:p-5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-3">
-                <h3 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+              {/* Bagian 4: Scope of Work (Video / Live / Video & Live) */}
+              <div className="space-y-4 pt-4 border-t border-slate-200/80">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   4. Scope of Work (Video, Live, atau Video & Live)
                 </h3>
+
                 <ScopeOfWorkEditor
                   value={creatorForm}
                   onChange={setCreatorForm}
@@ -4276,42 +5744,62 @@ export default function App() {
                 />
               </div>
 
-              {/* BAGIAN 5: TAG STATUS KERJASAMA KREATOR & CATATAN */}
-              <div className="space-y-3">
+              {/* Bagian 5: Kategori Tahapan, Tag Status & Catatan */}
+              <div className="space-y-4 pt-4 border-t border-slate-200/80">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  5. Kategori Tahapan Kerjasama, Tag Status & Catatan
+                </h3>
+
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-2">
-                    5. Tag Status Kreator *
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Pilih Kategori Tahapan Awal
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+                    {CREATOR_CATEGORY_CONFIG.map((catItem) => {
+                      const active = creatorForm.category === catItem.category;
+                      return (
+                        <button
+                          key={catItem.category}
+                          type="button"
+                          onClick={() =>
+                            setCreatorForm({ ...creatorForm, category: catItem.category })
+                          }
+                          className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1 transition ${
+                            active
+                              ? catItem.activeBtnClass
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>{catItem.emoji}</span>
+                          <span className="truncate">{catItem.category}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Tag Status Kreator
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {CREATOR_TAG_CONFIG.map((item) => {
-                      const picked = (creatorForm.tags || []).includes(item.tag);
+                      const active = (creatorForm.tags || []).includes(item.tag);
                       return (
                         <button
                           key={item.tag}
                           type="button"
                           onClick={() =>
-                            setCreatorForm((prev) => ({
-                              ...prev,
-                              tags: [item.tag]
-                            }))
+                            setCreatorForm({ ...creatorForm, tags: [item.tag] })
                           }
-                          className={`p-3 rounded-xl border text-left transition ${
-                            picked
+                          className={`px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                            active
                               ? item.activeBtnClass
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
-                          <p className="text-xs font-semibold flex items-center gap-1.5">
-                            <span>{item.emoji}</span>
-                            <span>{item.tag}</span>
-                          </p>
-                          <p
-                            className={`text-[10px] mt-0.5 line-clamp-2 ${
-                              picked ? 'text-white/80' : 'text-slate-500'
-                            }`}
-                          >
-                            {item.desc}
-                          </p>
+                          <span>{item.emoji}</span>
+                          <span>{item.tag}</span>
                         </button>
                       );
                     })}
@@ -4320,7 +5808,7 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Catatan Internal / Alasan Tag / Pengajuan KOL
+                    Catatan Tambahan / Brief Singkat
                   </label>
                   <textarea
                     rows={2}
@@ -4328,13 +5816,13 @@ export default function App() {
                     onChange={(e) =>
                       setCreatorForm({ ...creatorForm, notes: e.target.value })
                     }
-                    placeholder="Tulis catatan performa, alasan butuh perhatian/blacklist, atau rekomendasi..."
+                    placeholder="Catatan karakteristik kreator, kesepakatan khusus, atau hasil scan bio..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200/80">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-slate-200/80">
                 <button
                   type="button"
                   onClick={() => {
@@ -4348,20 +5836,16 @@ export default function App() {
                   }}
                   className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs"
                 >
-                  Reset Form
+                  Reset Formulir
                 </button>
                 <button
                   type="submit"
                   disabled={Boolean(duplicateCreatorMatch)}
-                  className={`px-6 py-2.5 rounded-xl font-semibold text-xs text-white transition ${
-                    duplicateCreatorMatch
-                      ? 'bg-slate-300 cursor-not-allowed'
-                      : 'bg-slate-900 hover:bg-slate-800'
-                  }`}
+                  className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold text-xs shadow-xs"
                 >
                   {creatorForm.type === 'KOL Berbayar' && !isSuperAdmin
-                    ? 'Ajukan Review KOL Berbayar ke Admin'
-                    : 'Simpan ke Database Wahyu AI'}
+                    ? 'Ajukan KOL Berbayar ke Admin'
+                    : 'Simpan ke Database & Spreadsheet'}
                 </button>
               </div>
             </form>
@@ -4369,215 +5853,86 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            TAB BARU: KALENDER AFFILIATE BULANAN (SEMUA ROLE BISA LIHAT & ISI)
+            TAB 3: KALENDER AFFILIATE & KOL BULANAN (SEMUA ROLE)
         ==================================================================== */}
         {activeTab === 'calendar' && (
-          <div className="space-y-5">
-            <div className="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-4">
+            {/* Header Kontrol Kalender Bulanan */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 font-semibold text-[10px]">
-                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                    SEMUA ROLE (ADMIN & STAFF) BISA LIHAT & ISI JADWAL
-                  </div>
-                  <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-1.5">
-                    Kalender Tayang Post Video & Live Affiliate
+                  <h2 className="text-lg sm:text-xl font-semibold text-slate-900">
+                    Kalender Affiliate & KOL —{' '}
+                    {BULAN_INDO[calendarMonthDate.getMonth()]}{' '}
+                    {calendarMonthDate.getFullYear()}
                   </h2>
-                  <p className="text-xs text-slate-500">
-                    Klik tanggal mana saja pada kalender untuk melihat detail jam tayang atau mengisi jadwal baru
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Lihat jadwal bulanan, klik tanggal mana pun untuk mengisi jam Post Video / Live, serta pantau campaign Promo multi-hari
                   </p>
                 </div>
 
-                {/* Navigasi Bulan Sebelumnya / Hari Ini / Bulan Sesudahnya */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+                  <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl">
                     <button
                       type="button"
                       onClick={handlePrevMonth}
-                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs inline-flex items-center gap-1 shadow-xs transition"
+                      className="px-2.5 py-1.5 rounded-lg hover:bg-white text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition"
                     >
-                      <ChevronLeft className="w-4 h-4" />
-                      <span className="hidden sm:inline">Bulan Lalu</span>
+                      <ChevronLeft className="w-4 h-4" /> Bulan Lalu
                     </button>
-
-                    <div className="px-3 sm:px-4 py-1 text-center min-w-[140px]">
-                      <p className="text-sm font-semibold text-slate-900">
-                        {BULAN_INDO[calendarMonthDate.getMonth()]}{' '}
-                        {calendarMonthDate.getFullYear()}
-                      </p>
-                    </div>
-
+                    <button
+                      type="button"
+                      onClick={handleGoToToday}
+                      className="px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-xs text-xs font-semibold mx-1"
+                    >
+                      Hari Ini
+                    </button>
                     <button
                       type="button"
                       onClick={handleNextMonth}
-                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs inline-flex items-center gap-1 shadow-xs transition"
+                      className="px-2.5 py-1.5 rounded-lg hover:bg-white text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition"
                     >
-                      <span className="hidden sm:inline">Bulan Depan</span>
-                      <ChevronRight className="w-4 h-4" />
+                      Bulan Depan <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleGoToToday}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs border border-slate-200 transition"
-                  >
-                    Hari Ini
-                  </button>
 
                   {isSuperAdmin && (
                     <button
                       type="button"
                       onClick={() => openAddScheduleModal(selectedCalendarDate, 'Promo')}
-                      className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-xs inline-flex items-center gap-1.5 transition"
+                      className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs inline-flex items-center gap-1.5"
                     >
-                      <Tag className="w-3.5 h-3.5" />
-                      Input Promo Multi-Hari
+                      <Tag className="w-3.5 h-3.5" /> Input Promo Multi-Hari
                     </button>
                   )}
 
                   <button
                     type="button"
                     onClick={() => openAddScheduleModal(selectedCalendarDate, 'Video')}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition"
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
                   >
-                    <Plus className="w-4 h-4" />
-                    Isi Jadwal Video / Live
+                    <Plus className="w-4 h-4" /> Isi Jadwal Video / Live
                   </button>
                 </div>
               </div>
 
-              {/* Ringkasan Statistik Jadwal & Promo Bulan Ini */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
-                <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-medium text-slate-500">Total Bulan Ini</p>
-                    <p className="text-xl font-semibold text-slate-900">
-                      {currentMonthSchedules.length}{' '}
-                      <span className="text-xs font-normal text-slate-500">Agenda</span>
-                    </p>
-                  </div>
-                  <Calendar className="w-5 h-5 text-slate-400" />
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200/80 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-medium text-indigo-700">🏷️ Promo Kreator</p>
-                    <p className="text-xl font-semibold text-slate-900">
-                      {currentMonthPromos.length}{' '}
-                      <span className="text-xs font-normal text-indigo-700">Campaign</span>
-                    </p>
-                  </div>
-                  <Tag className="w-5 h-5 text-indigo-500" />
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-medium text-slate-500">🎬 Post Video</p>
-                    <p className="text-xl font-semibold text-slate-900">
-                      {currentMonthSchedules.filter((e) => e.type === 'Video').length}{' '}
-                      <span className="text-xs font-normal text-slate-500">Konten</span>
-                    </p>
-                  </div>
-                  <Video className="w-5 h-5 text-slate-400" />
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-medium text-slate-500">📡 Sesi Live</p>
-                    <p className="text-xl font-semibold text-slate-900">
-                      {currentMonthSchedules.filter((e) => e.type === 'Live').length}{' '}
-                      <span className="text-xs font-normal text-slate-500">Live</span>
-                    </p>
-                  </div>
-                  <Radio className="w-5 h-5 text-slate-400" />
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between col-span-2 sm:col-span-1">
-                  <div>
-                    <p className="text-[11px] font-medium text-slate-500">✅ Sudah Tayang</p>
-                    <p className="text-xl font-semibold text-slate-900">
-                      {currentMonthSchedules.filter((e) => e.status === 'Sudah Tayang').length}{' '}
-                      <span className="text-xs font-normal text-emerald-600">Selesai</span>
-                    </p>
-                  </div>
-                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-                </div>
-              </div>
-
-              {/* Strip Daftar Campaign Promo Multi-Hari Bulan Ini */}
-              {currentMonthPromos.length > 0 && (
-                <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Tag className="w-3.5 h-3.5 text-indigo-600" />
-                      <span className="text-xs font-semibold text-slate-900">
-                        Promo Kreator Berlangsung di {BULAN_INDO[calendarMonthDate.getMonth()]}{' '}
-                        {calendarMonthDate.getFullYear()}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-500">
-                      Klik kartu promo untuk melompat ke tanggal mulai
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {currentMonthPromos.map((pr) => {
-                      const daysLen = getDaysBetweenDates(pr.date, pr.endDate || pr.date).length;
-                      return (
-                        <div
-                          key={pr.id}
-                          onClick={() => setSelectedCalendarDate(pr.date)}
-                          className="p-3 rounded-xl bg-white border border-indigo-200/80 hover:border-indigo-400 cursor-pointer transition flex flex-col justify-between gap-2"
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-semibold">
-                                🏷️ {daysLen} Hari ({formatDateIndoShort(pr.date)} –{' '}
-                                {formatDateIndoShort(pr.endDate || pr.date)})
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-medium ${
-                                  pr.status === 'Selesai'
-                                    ? 'bg-slate-100 text-slate-500'
-                                    : 'bg-emerald-50 text-emerald-700'
-                                }`}
-                              >
-                                {pr.status || 'Promo Aktif'}
-                              </span>
-                            </div>
-                            <p className="text-xs font-semibold text-slate-900 mt-1.5 line-clamp-1">
-                              {pr.title}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
-                              Untuk: <strong>{pr.username}</strong> ({pr.platform})
-                              {pr.promoDetail ? ` • ${pr.promoDetail}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Filter Jenis Tayang & Pencarian */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              {/* Filter Tipe & Pencarian Kalender */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {[
-                    { id: 'ALL', label: 'Semua Agenda' },
-                    { id: 'Promo', label: '🏷️ Promo Kreator' },
+                    { id: 'ALL', label: `Semua Agenda (${currentMonthSchedules.length})` },
                     { id: 'Video', label: '🎬 Post Video' },
-                    { id: 'Live', label: '📡 Live Streaming' }
+                    { id: 'Live', label: '📡 Live Streaming' },
+                    { id: 'Promo', label: '🏷️ Promo Multi-Hari' }
                   ].map((f) => (
                     <button
                       key={f.id}
                       type="button"
                       onClick={() => setCalendarTypeFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
                         calendarTypeFilter === f.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                       }`}
                     >
                       {f.label}
@@ -4585,31 +5940,69 @@ export default function App() {
                   ))}
                 </div>
 
-                <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <div className="relative w-full sm:w-64">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={calendarSearch}
                     onChange={(e) => setCalendarSearch(e.target.value)}
-                    placeholder="Cari kreator, judul post, atau platform..."
-                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-400 text-xs outline-none"
+                    placeholder="Cari kreator atau judul promo..."
+                    className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                   />
                 </div>
               </div>
+
+              {/* Strip Campaign Promo Multi-Hari yang Berlangsung Bulan Ini */}
+              {currentMonthPromos.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <p className="text-[11px] font-semibold text-slate-600">
+                    🏷️ Campaign Promo Kreator Berlangsung Bulan Ini ({currentMonthPromos.length}):
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {currentMonthPromos.map((pr) => {
+                      const cMeta = getPromoColorMeta(pr.promoColor);
+                      return (
+                        <div
+                          key={pr.id}
+                          onClick={() => setSelectedCalendarDate(pr.date)}
+                          className={`p-3 rounded-xl border bg-white cursor-pointer transition space-y-1.5 ${cMeta.cardBorder}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${cMeta.solidBadge}`}
+                            >
+                              {formatDateIndoShort(pr.date)} – {formatDateIndoShort(pr.endDate)} (
+                              {pr.promoTotalDays}H)
+                            </span>
+                            <span className="text-[10px] font-medium text-slate-500">
+                              {pr.username}
+                            </span>
+                          </div>
+                          <p className="text-xs font-semibold text-slate-900 line-clamp-1">
+                            {pr.title}
+                          </p>
+                          {pr.promoDetail && (
+                            <p className="text-[11px] text-slate-500 line-clamp-1">
+                              {pr.promoDetail}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Grid Kalender 1 Bulan + Panel Detail Harian */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-8 bg-white rounded-2xl p-3 sm:p-5 border border-slate-200">
+            {/* Layout 2 Kolom: Grid Kalender Bulanan + Panel Detail Harian */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Grid Kalender 7 Hari */}
+              <div className="lg:col-span-8 bg-white rounded-2xl p-4 sm:p-5 border border-slate-200">
                 <div className="grid grid-cols-7 gap-1.5 mb-2">
-                  {HARI_SINGKAT.map((hari, idx) => (
+                  {HARI_SINGKAT.map((hari) => (
                     <div
                       key={hari}
-                      className={`py-2 text-center text-[11px] font-semibold rounded-lg ${
-                        idx >= 5
-                          ? 'bg-slate-100/80 text-slate-500'
-                          : 'bg-slate-50 text-slate-700'
-                      }`}
+                      className="text-center text-[11px] font-semibold text-slate-500 py-1.5"
                     >
                       {hari}
                     </div>
@@ -4619,31 +6012,29 @@ export default function App() {
                 <div className="grid grid-cols-7 gap-1.5">
                   {calendarGridDays.map((cell) => {
                     const dayEvents = schedulesByDateMap[cell.dateKey] || [];
-                    const isToday = cell.dateKey === todayDateKey;
-                    const isSelected = cell.dateKey === selectedCalendarDate;
+                    const isSelected = selectedCalendarDate === cell.dateKey;
+                    const isToday = todayDateKey === cell.dateKey;
 
                     return (
                       <div
                         key={cell.dateKey}
                         onClick={() => setSelectedCalendarDate(cell.dateKey)}
-                        className={`group min-h-[88px] sm:min-h-[112px] p-1.5 sm:p-2 rounded-xl border text-left cursor-pointer transition flex flex-col justify-between ${
+                        className={`min-h-[96px] sm:min-h-[112px] p-1.5 rounded-xl border transition cursor-pointer flex flex-col justify-between group ${
                           isSelected
-                            ? 'bg-slate-50 border-slate-900 ring-1 ring-slate-900'
-                            : isToday
-                            ? 'bg-slate-50/70 border-slate-400 hover:border-slate-500'
+                            ? 'border-slate-900 bg-slate-50/90 ring-1 ring-slate-900'
                             : cell.isCurrentMonth
-                            ? 'bg-white hover:bg-slate-50/60 border-slate-200/80'
-                            : 'bg-slate-50/40 border-slate-100 opacity-50 hover:opacity-85'
+                            ? 'border-slate-200/80 bg-white hover:border-slate-300'
+                            : 'border-slate-100 bg-slate-50/40 opacity-60'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span
-                            className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-xs font-semibold ${
+                            className={`w-6 h-6 rounded-lg text-[11px] font-semibold flex items-center justify-center ${
                               isToday
                                 ? 'bg-slate-900 text-white'
-                                : isSelected
-                                ? 'bg-slate-200 text-slate-900'
-                                : 'text-slate-700'
+                                : cell.isCurrentMonth
+                                ? 'text-slate-800'
+                                : 'text-slate-400'
                             }`}
                           >
                             {cell.dayNumber}
@@ -4653,364 +6044,227 @@ export default function App() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedCalendarDate(cell.dateKey);
-                              openAddScheduleModal(cell.dateKey);
+                              openAddScheduleModal(cell.dateKey, 'Video');
                             }}
-                            title={`Tambah jadwal di ${cell.dateKey}`}
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-slate-100 hover:bg-slate-900 text-slate-600 hover:text-white flex items-center justify-center transition"
+                            title={`Tambah jadwal tanggal ${cell.dateKey}`}
+                            className="opacity-0 group-hover:opacity-100 w-5 h-5 rounded-md bg-slate-900 text-white flex items-center justify-center transition"
                           >
-                            <Plus className="w-3.5 h-3.5" />
+                            <Plus className="w-3 h-3" />
                           </button>
                         </div>
 
                         <div className="space-y-1 mt-1 overflow-hidden">
-                          {dayEvents.slice(0, 3).map((ev) => {
-                            const isPromo = ev.type === 'Promo';
-                            const isLive = ev.type === 'Live';
+                          {dayEvents.slice(0, 3).map((ev, idx) => {
+                            if (ev.type === 'Promo') {
+                              const pColor = getPromoColorMeta(ev.promoColor);
+                              return (
+                                <div
+                                  key={`${ev.id}-${idx}`}
+                                  className={`px-1.5 py-0.5 rounded-md border text-[9px] font-semibold truncate ${pColor.calendarChip}`}
+                                >
+                                  🏷️ {ev.title} ({ev.promoDayIndex}/{ev.promoTotalDays})
+                                </div>
+                              );
+                            }
                             return (
                               <div
-                                key={`${ev.id}-${cell.dateKey}`}
-                                className={`px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-medium truncate border ${
-                                  isPromo
-                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                                    : isLive
-                                    ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                    : 'bg-slate-100 text-slate-800 border-slate-200'
+                                key={`${ev.id}-${idx}`}
+                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-medium truncate ${
+                                  ev.type === 'Live'
+                                    ? 'bg-rose-50 text-rose-800 border border-rose-200/80'
+                                    : 'bg-sky-50 text-sky-800 border border-sky-200/80'
                                 }`}
-                                title={
-                                  isPromo
-                                    ? `[PROMO H${ev.promoDayIndex}/${ev.promoTotalDays}] ${ev.title} (${ev.username})`
-                                    : `${ev.time} - ${ev.username}: ${ev.title}`
-                                }
                               >
-                                {isPromo ? (
-                                  <>
-                                    <span>🏷️</span>{' '}
-                                    <span className="font-semibold">{ev.title}</span>{' '}
-                                    {ev.promoTotalDays > 1 && (
-                                      <span className="opacity-75">
-                                        ({ev.promoDayIndex}/{ev.promoTotalDays})
-                                      </span>
-                                    )}
-                                  </>
-                                ) : (
-                                  <>
-                                    <span>{isLive ? '📡' : '🎬'}</span>{' '}
-                                    <span className="font-semibold">{ev.time}</span>{' '}
-                                    <span className="hidden sm:inline">{ev.username}</span>
-                                  </>
-                                )}
+                                {ev.type === 'Live' ? '📡' : '🎬'} {ev.time} {ev.username}
                               </div>
                             );
                           })}
+
                           {dayEvents.length > 3 && (
-                            <div className="text-[9px] sm:text-[10px] font-semibold text-slate-500 pl-1">
-                              +{dayEvents.length - 3} agenda lagi
-                            </div>
+                            <p className="text-[9px] font-semibold text-slate-500 px-1">
+                              +{dayEvents.length - 3} agenda lainnya
+                            </p>
                           )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-500">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-xs bg-indigo-100 border border-indigo-300 inline-block" />
-                      🏷️ Promo Multi-Hari
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-xs bg-slate-200 border border-slate-300 inline-block" />
-                      🎬 Post Video
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-xs bg-rose-100 border border-rose-200 inline-block" />
-                      📡 Live Streaming
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-xs bg-slate-900 inline-block" />
-                      Hari Ini
-                    </span>
-                  </div>
-                  <span>💡 Klik ikon (+) pada kotak tanggal untuk isi cepat</span>
-                </div>
               </div>
 
-              {/* Panel Kanan Detail Jadwal Harian */}
-              <div className="lg:col-span-4 bg-white rounded-2xl p-5 border border-slate-200 space-y-4">
-                <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+              {/* Panel Detail Jadwal Tanggal Terpilih */}
+              <div className="lg:col-span-4 bg-white rounded-2xl p-5 border border-slate-200 space-y-4 h-fit">
+                <div className="pb-3 border-b border-slate-200/80 flex items-start justify-between gap-2">
                   <div>
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold text-[10px]">
-                      DETAIL JADWAL & PROMO HARIAN
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Agenda Tanggal Terpilih
                     </span>
-                    <h3 className="text-base font-semibold text-slate-900 mt-1">
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 mt-0.5">
                       {formatDateIndoLong(selectedCalendarDate)}
                     </h3>
-                    <p className="text-[11px] text-slate-500">
-                      {selectedDateSchedules.length} agenda & promo terdaftar
-                    </p>
                   </div>
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openAddScheduleModal(selectedCalendarDate, 'Video')}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs inline-flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Isi Jadwal
-                    </button>
-                    {isSuperAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => openAddScheduleModal(selectedCalendarDate, 'Promo')}
-                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-medium text-[11px] inline-flex items-center gap-1"
-                      >
-                        <Tag className="w-3 h-3" /> + Promo
-                      </button>
-                    )}
-                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openAddScheduleModal(selectedCalendarDate, 'Video')}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah
+                  </button>
                 </div>
 
                 {selectedDateSchedules.length === 0 ? (
-                  <div className="py-8 px-4 text-center rounded-xl bg-slate-50/70 border border-dashed border-slate-200 space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-white text-slate-500 border border-slate-200 flex items-center justify-center mx-auto">
-                      <Clock className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-slate-800">
-                        Belum Ada Jadwal atau Promo di Tanggal Ini
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Tim dapat mengisi jadwal Post Video/Live, dan Super Admin dapat menambahkan Promo Multi-Hari untuk kreator.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                  <div className="py-8 text-center space-y-2.5">
+                    <Calendar className="w-8 h-8 text-slate-300 mx-auto" />
+                    <p className="text-xs font-medium text-slate-700">
+                      Belum ada jadwal tayang di tanggal ini
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Klik tombol di bawah untuk mengisi jam Post Video atau Live Streaming
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => openAddScheduleModal(selectedCalendarDate, 'Video')}
-                        className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 font-medium text-xs border border-slate-200 inline-flex items-center gap-1.5"
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-medium text-xs"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        Tambah Jadwal Tayang
+                        + Jadwal Video / Live
                       </button>
                       {isSuperAdmin && (
                         <button
                           type="button"
                           onClick={() => openAddScheduleModal(selectedCalendarDate, 'Promo')}
-                          className="px-3.5 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium text-xs border border-indigo-200 inline-flex items-center gap-1.5"
+                          className="px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium text-xs"
                         >
-                          <Tag className="w-3.5 h-3.5" />
-                          Input Promo Kreator
+                          + Promo Multi-Hari
                         </button>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
-                    {selectedDateSchedules.map((ev) => {
+                  <div className="space-y-3">
+                    {selectedDateSchedules.map((ev, idx) => {
                       const isPromo = ev.type === 'Promo';
-                      const isLive = ev.type === 'Live';
+                      const pColor = isPromo ? getPromoColorMeta(ev.promoColor) : null;
                       const isDone =
                         ev.status === 'Sudah Tayang' || ev.status === 'Selesai';
-                      const canMutateItem = !isPromo || isSuperAdmin;
 
                       return (
                         <div
-                          key={`${ev.id}-${ev.displayDate || ev.date}`}
+                          key={`${ev.id}-${idx}`}
                           className={`p-3.5 rounded-xl border space-y-2.5 ${
-                            isPromo
-                              ? 'border-indigo-200 bg-indigo-50/40'
-                              : 'border-slate-200 bg-slate-50/50'
+                            isPromo ? pColor.detailCard : 'border-slate-200 bg-slate-50/70'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            {isPromo ? (
-                              <span className="px-2.5 py-1 rounded-lg font-semibold text-[11px] inline-flex items-center gap-1 bg-indigo-600 text-white">
-                                <Tag className="w-3 h-3" />
-                                PROMO HARI KE-{ev.promoDayIndex || 1}/{ev.promoTotalDays || 1}
-                              </span>
-                            ) : (
-                              <span className="px-2.5 py-1 rounded-lg font-semibold text-xs inline-flex items-center gap-1 bg-slate-900 text-white">
-                                <Clock className="w-3 h-3" />
-                                {ev.time || '19:00'} WIB
-                              </span>
-                            )}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isPromo ? (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${pColor.solidBadge}`}
+                                  >
+                                    🏷️ PROMO HARI {ev.promoDayIndex}/{ev.promoTotalDays}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                                      ev.type === 'Live'
+                                        ? 'bg-rose-600 text-white'
+                                        : 'bg-slate-900 text-white'
+                                    }`}
+                                  >
+                                    {ev.type === 'Live' ? '📡 LIVE' : '🎬 VIDEO'} • {ev.time} WIB
+                                  </span>
+                                )}
 
-                            <div className="flex items-center gap-1">
-                              {!isPromo && (
                                 <span
                                   className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
-                                    isLive
-                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    isDone
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-white text-slate-600 border-slate-200'
                                   }`}
                                 >
-                                  {isLive
-                                    ? `📡 Live (${ev.exclusivity || 'Exclusive'})`
-                                    : '🎬 Post Video'}
+                                  {ev.status}
                                 </span>
-                              )}
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
-                                  isPromo
-                                    ? isDone
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : isDone
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                                }`}
-                              >
-                                {ev.status || (isPromo ? 'Promo Aktif' : 'Terjadwal')}
-                              </span>
+                              </div>
+
+                              <h4 className="text-xs font-semibold text-slate-900">
+                                {ev.title}
+                              </h4>
+                              <p className="text-[11px] text-slate-600">
+                                {ev.username} • {ev.platform}
+                                {ev.type === 'Live' ? ` • ${ev.exclusivity}` : ''}
+                              </p>
                             </div>
                           </div>
 
-                          <div>
-                            {isPromo ? (
-                              <>
-                                <p className="text-sm font-semibold text-slate-900">
-                                  🏷️ {ev.title}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                  <span className="px-2 py-0.5 rounded-md bg-white text-indigo-700 border border-indigo-200 text-[10px] font-semibold">
-                                    Berlaku: {ev.username}
-                                  </span>
-                                  <span className="px-2 py-0.5 rounded-md bg-white text-slate-600 border border-slate-200 text-[10px] font-medium">
-                                    {ev.platform}
-                                  </span>
-                                </div>
-                                <p className="text-[11px] font-medium text-slate-600 mt-1.5">
-                                  📅 Periode: <strong>{formatDateIndoShort(ev.date)}</strong> s/d{' '}
-                                  <strong>{formatDateIndoShort(ev.endDate || ev.date)}</strong> (
-                                  {ev.promoTotalDays || 1} Hari)
-                                </p>
-                                {ev.promoDetail && (
-                                  <div className="mt-2 p-2.5 rounded-lg bg-white border border-indigo-100 text-[11px] text-slate-700 leading-relaxed">
-                                    <span className="font-semibold text-slate-900">
-                                      Brief / Ketentuan Promo:{' '}
-                                    </span>
-                                    {ev.promoDetail}
-                                  </div>
-                                )}
-                                <p className="text-[10px] text-slate-500 mt-1.5">
-                                  Dijadwalkan Admin: <strong>{ev.createdByName || 'Super Admin'}</strong>
-                                </p>
-                              </>
-                            ) : (
-                              <>
-                                <div className="flex items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (ev.creatorId) setSelectedCreatorId(ev.creatorId);
-                                    }}
-                                    className={`text-sm font-semibold text-left ${
-                                      ev.creatorId
-                                        ? 'text-slate-900 hover:underline'
-                                        : 'text-slate-800'
-                                    }`}
-                                  >
-                                    {ev.username}
-                                  </button>
-                                  <span className="px-2 py-0.5 rounded-md bg-white text-slate-600 font-medium text-[10px] border border-slate-200">
-                                    {ev.platform}
-                                  </span>
-                                </div>
-                                <p className="text-xs font-medium text-slate-700 mt-1">
-                                  {ev.title}
-                                </p>
-                                <p className="text-[10px] text-slate-500 mt-0.5">
-                                  Diisi oleh: <strong>{ev.createdByName || 'Tim'}</strong>
-                                  {ev.source === 'sow' ? ' • Terhubung dari SOW' : ''}
-                                </p>
-                              </>
-                            )}
-                          </div>
+                          {isPromo && ev.promoDetail && (
+                            <div
+                              className={`p-2.5 rounded-lg bg-white border text-[11px] text-slate-600 space-y-1.5 ${pColor.briefBox}`}
+                            >
+                              <p>{ev.promoDetail}</p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyTextToClipboard(
+                                    `${ev.title} (${formatDateIndoShort(
+                                      ev.date
+                                    )} - ${formatDateIndoShort(ev.endDate)}): ${ev.promoDetail}`,
+                                    'Brief Promo'
+                                  )
+                                }
+                                className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-[10px] inline-flex items-center gap-1"
+                              >
+                                <Copy className="w-3 h-3" /> Salin Brief Promo
+                              </button>
+                            </div>
+                          )}
 
                           {ev.videoLink && (
                             <a
                               href={ev.videoLink}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 hover:text-indigo-900 hover:underline"
+                              className="text-[11px] font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1"
                             >
-                              <ExternalLink className="w-3 h-3" />{' '}
-                              {isPromo
-                                ? 'Buka Link Materi / Brief Promo'
-                                : 'Buka Link Konten / Live'}
+                              <ExternalLink className="w-3 h-3" /> Buka Link Konten / Materi
                             </a>
                           )}
 
                           <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-200/70">
-                            {isPromo && !isSuperAdmin ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  copyTextToClipboard(
-                                    `Promo: ${ev.title} (${formatDateIndoShort(ev.date)} - ${formatDateIndoShort(ev.endDate || ev.date)}) | Untuk: ${ev.username}${ev.promoDetail ? ` | Brief: ${ev.promoDetail}` : ''}`,
-                                    'Info Promo Kreator'
-                                  )
-                                }
-                                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-medium text-[11px] inline-flex items-center gap-1"
-                              >
-                                <Copy className="w-3 h-3" /> Salin Brief Promo
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleScheduleStatus(ev)}
-                                className={`px-2.5 py-1.5 rounded-lg font-medium text-[11px] inline-flex items-center gap-1 transition ${
-                                  isDone
-                                    ? 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                                    : 'bg-slate-900 hover:bg-slate-800 text-white'
-                                }`}
-                              >
-                                <Check className="w-3 h-3" />
-                                {isPromo
-                                  ? isDone
-                                    ? 'Aktifkan Promo Lagi'
-                                    : 'Tandai Promo Selesai'
-                                  : isDone
-                                  ? 'Ubah ke Terjadwal'
-                                  : 'Tandai Sudah Tayang'}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleToggleScheduleStatus(ev)}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 text-[11px] font-medium"
+                            >
+                              {isDone ? '↺ Tandai Terjadwal' : '✓ Tandai Selesai'}
+                            </button>
 
-                            {canMutateItem && (
+                            {(!isPromo || isSuperAdmin) && (
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
                                   onClick={() => openEditScheduleModal(ev)}
                                   className="p-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200"
-                                  title={isPromo ? 'Edit Periode & Brief Promo' : 'Edit Tanggal & Jam'}
+                                  title="Edit Jadwal"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
 
                                 {confirmDeleteScheduleId === ev.id ? (
-                                  <div className="flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteSchedule(ev)}
-                                      className="px-2 py-1 rounded-md bg-rose-600 text-white font-semibold text-[10px]"
-                                    >
-                                      Hapus
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteScheduleId(null)}
-                                      className="px-2 py-1 rounded-md bg-slate-200 text-slate-700 font-medium text-[10px]"
-                                    >
-                                      Batal
-                                    </button>
-                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteSchedule(ev)}
+                                    className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-semibold"
+                                  >
+                                    Hapus?
+                                  </button>
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteScheduleId(ev.id)}
                                     className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200"
-                                    title={isPromo ? 'Hapus Promo' : 'Hapus Jadwal'}
+                                    title="Hapus Jadwal"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -5029,19 +6283,19 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            TAB 3: DATABASE KREATOR MULTI-MODE (TABEL, KARTU, KANBAN)
+            TAB 4A: DATABASE KREATOR (TABEL, KATALOG KARTU, & PAPAN KANBAN)
         ==================================================================== */}
         {activeTab === 'database' && (
           <div className="space-y-4">
-            {/* Bar Kontrol Pencarian, Filter Boost Ads & Mode Tampilan */}
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-3.5">
+            {/* Header & Filter Database */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base sm:text-lg font-semibold text-slate-900">
-                    Database Master Affiliate & KOL ({filteredDatabaseCreators.length})
+                  <h2 className="text-lg sm:text-xl font-semibold text-slate-900">
+                    Database Affiliator & KOL ({filteredDatabaseCreators.length})
                   </h2>
-                  <p className="text-xs text-slate-500">
-                    Klik baris/kartu kreator untuk membuka Profil 360°, detail SOW Video/Live, dan penanda Boost Ads
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Kelola seluruh data kreator, ubah kategori tahapan, pantau status Boost Ads, atau klik kreator untuk Profil 360°
                   </p>
                 </div>
 
@@ -5051,21 +6305,21 @@ export default function App() {
                       { id: 'table', label: 'Tabel', icon: List },
                       { id: 'grid', label: 'Kartu', icon: LayoutGrid },
                       { id: 'kanban', label: 'Kanban', icon: Columns }
-                    ].map((vm) => {
-                      const VIcon = vm.icon;
+                    ].map((mode) => {
+                      const ModeIcon = mode.icon;
                       return (
                         <button
-                          key={vm.id}
+                          key={mode.id}
                           type="button"
-                          onClick={() => setDbViewMode(vm.id)}
+                          onClick={() => setDbViewMode(mode.id)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition ${
-                            dbViewMode === vm.id
+                            dbViewMode === mode.id
                               ? 'bg-white text-slate-900 shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
-                          <VIcon className="w-3.5 h-3.5" />
-                          <span>{vm.label}</span>
+                          <ModeIcon className="w-3.5 h-3.5" />
+                          <span>{mode.label}</span>
                         </button>
                       );
                     })}
@@ -5073,24 +6327,32 @@ export default function App() {
 
                   <button
                     type="button"
+                    disabled={creators.length === 0}
                     onClick={handleExportCSV}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-xs inline-flex items-center gap-1.5"
+                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 border border-slate-200 font-medium text-xs inline-flex items-center gap-1.5"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    Unduh CSV
+                    <Download className="w-3.5 h-3.5" /> CSV
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('input')}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" /> Input Baru
                   </button>
                 </div>
               </div>
 
-              {/* Bar Filter Lengkap */}
+              {/* Baris Pencarian & Filter */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                <div className="relative">
+                <div className="relative lg:col-span-2">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={dbSearch}
                     onChange={(e) => setDbSearch(e.target.value)}
-                    placeholder="Cari @username, nama, kota, produk..."
+                    placeholder="Cari username, nama, agency, niche, kota, atau sample..."
                     className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                   />
                 </div>
@@ -5100,7 +6362,7 @@ export default function App() {
                   onChange={(e) => setDbTypeFilter(e.target.value)}
                   className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                 >
-                  <option value="ALL">Semua Skema (Affiliate & KOL)</option>
+                  <option value="ALL">Semua Skema</option>
                   <option value="Affiliate">🤝 Affiliate</option>
                   <option value="KOL Berbayar">💎 KOL Berbayar</option>
                 </select>
@@ -5119,22 +6381,11 @@ export default function App() {
                 </select>
 
                 <select
-                  value={dbStatusFilter}
-                  onChange={(e) => setDbStatusFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
-                >
-                  <option value="ALL">Semua Status Approval</option>
-                  <option value="Approved">✅ Approved</option>
-                  <option value="Pending Review">⏳ Pending Review</option>
-                  <option value="Rejected">❌ Rejected</option>
-                </select>
-
-                <select
                   value={dbBoostFilter}
                   onChange={(e) => setDbBoostFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium outline-none"
+                  className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                 >
-                  <option value="ALL">⚡ Semua Status Boost Ads</option>
+                  <option value="ALL">Semua Status Boost Ads</option>
                   <option value="BOOSTED">⚡ Sudah di-Boost Ads</option>
                   <option value="READY">🔑 Siap Boost (Ada Kode)</option>
                   <option value="UNBOOSTED">⏳ Belum di-Boost Ads</option>
@@ -5142,123 +6393,102 @@ export default function App() {
               </div>
             </div>
 
-            {/* MODE 1: TABEL DETAIL */}
-            {dbViewMode === 'table' && (
+            {/* Konten Database Sesuai Mode Tampilan */}
+            {filteredDatabaseCreators.length === 0 ? (
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 space-y-3">
+                <Database className="w-9 h-9 text-slate-300 mx-auto" />
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {creators.length === 0
+                    ? 'Database Kreator Masih Kosong'
+                    : 'Tidak Ada Kreator yang Cocok dengan Filter'}
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {creators.length === 0
+                    ? 'Hubungkan Google Spreadsheet untuk menarik data real atau mulai tambahkan data Affiliate / KOL baru.'
+                    : 'Coba ubah kata kunci pencarian atau atur ulang filter di atas.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('input')}
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold text-xs"
+                  >
+                    + Input Affiliate / KOL
+                  </button>
+                  {!sheetConfig.webhookUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('sheets')}
+                      className="px-4 py-2 rounded-xl bg-white text-slate-700 border border-slate-200 font-medium text-xs"
+                    >
+                      Hubungkan Google Spreadsheet
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : dbViewMode === 'table' ? (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50 text-slate-600 text-[11px] font-semibold border-b border-slate-200">
-                        <th className="py-3 px-4">Kreator & Tier</th>
+                        <th className="py-3 px-4">Kreator & Identitas</th>
                         <th className="py-3 px-3">Metrik & ER</th>
-                        <th className="py-3 px-3">Skema & Rate</th>
+                        <th className="py-3 px-3">Skema & Biaya</th>
                         <th className="py-3 px-3">SOW & Boost Ads</th>
-                        <th className="py-3 px-3">Tahap Sample</th>
-                        <th className="py-3 px-3">Approval</th>
+                        <th className="py-3 px-3">Kategori Tahapan</th>
+                        <th className="py-3 px-3">Tag Status</th>
                         <th className="py-3 px-4 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredDatabaseCreators.length === 0 && (
-                        <tr>
-                          <td colSpan={7} className="py-12 px-4 text-center">
-                            <div className="max-w-md mx-auto space-y-2.5">
-                              <Database className="w-7 h-7 text-slate-300 mx-auto" />
-                              <p className="text-sm font-semibold text-slate-800">
-                                {sheetConfig.webhookUrl
-                                  ? 'Belum Ada Data Kreator di Google Spreadsheet'
-                                  : 'Google Spreadsheet Belum Terhubung'}
-                              </p>
-                              <p className="text-xs text-slate-500">
-                                {sheetConfig.webhookUrl
-                                  ? 'Tambahkan data pertama Anda lewat menu Input Affiliate / KOL atau klik Refresh Sheet untuk menarik baris terbaru dari Google Spreadsheet.'
-                                  : 'Hubungkan URL Web App Google Spreadsheet terlebih dahulu untuk menampilkan data real Anda.'}
-                              </p>
-                              <div className="pt-1 flex items-center justify-center gap-2">
-                                {sheetConfig.webhookUrl ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => fetchFromGoogleSheet(false)}
-                                      className="px-3.5 py-2 rounded-xl bg-white text-slate-700 border border-slate-200 font-medium text-xs inline-flex items-center gap-1.5"
-                                    >
-                                      <RefreshCw className="w-3.5 h-3.5" /> Tarik dari Sheet
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setActiveTab('input')}
-                                      className="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-medium text-xs"
-                                    >
-                                      + Input Data Baru
-                                    </button>
-                                  </>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveTab('sheets')}
-                                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-medium text-xs"
-                                  >
-                                    Hubungkan Google Spreadsheet
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
                       {filteredDatabaseCreators.map((c) => {
                         const tier = getCreatorTier(c.followers);
-                        const boostedCount = (c.videoItems || []).filter((v) => v.isBoosted).length;
+                        const overdue = getCreatorOverdueReminder(c);
+                        const boostedCount = (c.videoItems || []).filter(
+                          (v) => v.isBoosted
+                        ).length;
                         const totalVid = (c.videoItems || []).length;
+                        const currentTag = (c.tags || [])[0] || 'Baru Kerjasama';
+                        const tagMeta = getCreatorTagMeta(currentTag);
+                        const catMeta = getCreatorCategoryMeta(
+                          c.category || 'Belum Reach Out'
+                        );
+                        const cleanWa = String(c.whatsapp || '')
+                          .replace(/\D/g, '')
+                          .replace(/^0/, '62');
+
                         return (
                           <tr
                             key={c.id}
-                            className="hover:bg-slate-50/80 transition cursor-pointer"
                             onClick={() => setSelectedCreatorId(c.id)}
+                            className="hover:bg-slate-50/80 transition cursor-pointer"
                           >
                             <td className="py-3.5 px-4">
-                              <div className="flex items-center gap-2.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleQuickUpdateCreator(c, { isFavorite: !c.isFavorite });
-                                  }}
-                                  className="text-slate-300 hover:text-amber-400"
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-900">
+                                  {c.username}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${tier.badge}`}
                                 >
-                                  <Star
-                                    className={`w-4 h-4 ${
-                                      c.isFavorite ? 'fill-amber-400 text-amber-400' : ''
-                                    }`}
-                                  />
-                                </button>
-                                <div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-semibold text-slate-900">
-                                      {c.username}
-                                    </span>
-                                    <span
-                                      className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${tier.badge}`}
-                                    >
-                                      {tier.label}
-                                    </span>
-                                    {(c.tags || []).map((tg) => {
-                                      const meta = getCreatorTagMeta(tg);
-                                      return (
-                                        <span
-                                          key={tg}
-                                          className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${meta.badgeClass}`}
-                                        >
-                                          {meta.emoji} {tg}
-                                        </span>
-                                      );
-                                    })}
-                                  </div>
-                                  <p className="text-[11px] text-slate-500">
-                                    {c.fullName} • {c.platform} • {c.niche}
-                                  </p>
-                                </div>
+                                  {tier.label}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                  Lv.{c.affiliateLevel || 1}
+                                </span>
+                                {overdue && (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                                    ⏰ {overdue.daysElapsed}H+ Belum SOW
+                                  </span>
+                                )}
                               </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {c.fullName} • {c.platform} • {c.niche}
+                                {c.managementType === 'Agency'
+                                  ? ` • 🏢 ${c.agencyName}`
+                                  : ''}
+                              </p>
                             </td>
 
                             <td className="py-3.5 px-3">
@@ -5288,25 +6518,17 @@ export default function App() {
                             </td>
 
                             <td className="py-3.5 px-3">
-                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[10px]">
-                                {c.sowType}
-                              </span>
-                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <p className="font-medium text-slate-800">{c.sowType}</p>
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
                                 {totalVid > 0 && (
                                   <span
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-medium inline-flex items-center gap-0.5 ${
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
                                       boostedCount > 0
                                         ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                        : 'bg-slate-100 text-slate-500'
+                                        : 'bg-slate-100 text-slate-600'
                                     }`}
                                   >
-                                    <Zap className="w-2.5 h-2.5" />
-                                    Boost {boostedCount}/{totalVid}
-                                  </span>
-                                )}
-                                {c.liveCount > 0 && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
-                                    📡 {c.liveCount} Live
+                                    ⚡ Boost {boostedCount}/{totalVid}
                                   </span>
                                 )}
                               </div>
@@ -5314,36 +6536,42 @@ export default function App() {
 
                             <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
                               <select
-                                value={c.sampleStatus}
+                                value={c.category || 'Belum Reach Out'}
                                 onChange={(e) =>
                                   handleQuickUpdateCreator(
                                     c,
-                                    { sampleStatus: e.target.value },
-                                    `Tahap sample ${c.username} diubah ke ${e.target.value}`
+                                    { category: e.target.value },
+                                    `Kategori ${c.username} diubah menjadi "${e.target.value}"`
                                   )
                                 }
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-700 outline-none"
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium outline-none ${catMeta.badgeClass}`}
                               >
-                                {SAMPLE_PIPELINE.map((st) => (
-                                  <option key={st} value={st}>
-                                    {st}
+                                {KATEGORI_PIPELINE.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {getCreatorCategoryMeta(cat).emoji} {cat}
                                   </option>
                                 ))}
                               </select>
                             </td>
 
-                            <td className="py-3.5 px-3">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-md text-[10px] font-medium border ${
-                                  c.status === 'Approved'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : c.status === 'Pending Review'
-                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                    : 'bg-rose-50 text-rose-700 border-rose-200'
-                                }`}
+                            <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
+                              <select
+                                value={currentTag}
+                                onChange={(e) =>
+                                  handleQuickUpdateCreator(
+                                    c,
+                                    { tags: [e.target.value] },
+                                    `Tag ${c.username} diubah menjadi "${e.target.value}"`
+                                  )
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium outline-none ${tagMeta.badgeClass}`}
                               >
-                                {c.status}
-                              </span>
+                                {AVAILABLE_TAGS.map((tg) => (
+                                  <option key={tg} value={tg}>
+                                    {getCreatorTagMeta(tg).emoji} {tg}
+                                  </option>
+                                ))}
+                              </select>
                             </td>
 
                             <td
@@ -5351,32 +6579,41 @@ export default function App() {
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center gap-1">
+                                {cleanWa && (
+                                  <a
+                                    href={`https://wa.me/${cleanWa}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70"
+                                    title="Chat WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setSelectedCreatorId(c.id)}
-                                  className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200/70"
-                                  title="Profil 360° & Boost Ads"
+                                  className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200"
+                                  title="Lihat Profil 360°"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setEditingCreator({ ...c })}
-                                  className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200/70"
-                                  title="Edit Profil & SOW"
+                                  onClick={() => setEditingCreator(prepareCreatorForEdit(c))}
+                                  className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200"
+                                  title="Edit Data"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
-                                {isSuperAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteCreator(c)}
-                                    className="p-1.5 rounded-lg bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200/70"
-                                    title="Hapus Kreator"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCreator(c)}
+                                  className="p-1.5 rounded-lg bg-slate-50 hover:bg-rose-50 text-rose-600 border border-slate-200"
+                                  title="Hapus Data"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -5386,15 +6623,17 @@ export default function App() {
                   </table>
                 </div>
               </div>
-            )}
-
-            {/* MODE 2: KATALOG KARTU (GRID) */}
-            {dbViewMode === 'grid' && (
+            ) : dbViewMode === 'grid' ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredDatabaseCreators.map((c) => {
                   const tier = getCreatorTier(c.followers);
-                  const boostedCount = (c.videoItems || []).filter((v) => v.isBoosted).length;
-                  const cleanWa = String(c.whatsapp || '').replace(/\D/g, '').replace(/^0/, '62');
+                  const cleanWa = String(c.whatsapp || '')
+                    .replace(/\D/g, '')
+                    .replace(/^0/, '62');
+                  const boostedCount = (c.videoItems || []).filter(
+                    (v) => v.isBoosted
+                  ).length;
+
                   return (
                     <div
                       key={c.id}
@@ -5404,7 +6643,7 @@ export default function App() {
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <h3 className="text-sm font-semibold text-slate-900">
                                 {c.username}
                               </h3>
@@ -5413,20 +6652,19 @@ export default function App() {
                               >
                                 {tier.label}
                               </span>
+                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                Lv.{c.affiliateLevel || 1}
+                              </span>
                             </div>
-                            <p className="text-xs text-slate-500">
-                              {c.fullName} • {c.platform}
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {c.fullName} • {c.platform} • {c.niche}
                             </p>
                           </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
-                              c.type === 'KOL Berbayar'
-                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            {c.type}
-                          </span>
+                          {boostedCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold shrink-0">
+                              ⚡ {boostedCount} Boost
+                            </span>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100 text-center">
@@ -5450,81 +6688,65 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap gap-1.5">
-                          {(c.tags || []).map((tg) => {
-                            const meta = getCreatorTagMeta(tg);
-                            return (
-                              <span
-                                key={tg}
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${meta.badgeClass}`}
-                              >
-                                {meta.emoji} {tg}
-                              </span>
-                            );
-                          })}
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[10px]">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                            {c.category || 'Belum Reach Out'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
                             SOW: {c.sowType}
                           </span>
-                          {(c.videoItems || []).length > 0 && (
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-medium ${
-                                boostedCount > 0
-                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : 'bg-slate-100 text-slate-500'
-                              }`}
-                            >
-                              ⚡ Boost {boostedCount}/{c.videoItems.length}
-                            </span>
-                          )}
                         </div>
                       </div>
 
                       <div
-                        className="flex items-center justify-between pt-3 border-t border-slate-100"
+                        className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {cleanWa ? (
-                          <a
-                            href={`https://wa.me/${cleanWa}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-medium text-[11px] inline-flex items-center gap-1"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" /> Chat WA
-                          </a>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Tanpa WA</span>
-                        )}
+                        <span className="text-xs font-semibold text-slate-800">
+                          {c.type === 'KOL Berbayar'
+                            ? formatRupiah(c.rateCard)
+                            : `Komisi ${c.commissionRate}%`}
+                        </span>
 
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCreatorId(c.id)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-[11px]"
-                        >
-                          Buka Profil 360°
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          {cleanWa && (
+                            <a
+                              href={`https://wa.me/${cleanWa}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-medium text-[11px] inline-flex items-center gap-1"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" /> WA
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCreatorId(c.id)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-[11px]"
+                          >
+                            Profil 360°
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
-            )}
-
-            {/* MODE 3: PAPAN KANBAN PIPELINE SAMPLE */}
-            {dbViewMode === 'kanban' && (
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-3.5 overflow-x-auto">
+            ) : (
+              /* Mode Tampilan Papan Kanban Pipeline */
+              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
                 {SAMPLE_PIPELINE.map((stage, stageIdx) => {
                   const stageCreators = filteredDatabaseCreators.filter(
-                    (c) => c.sampleStatus === stage
+                    (c) => (c.sampleStatus || 'Baru Terdaftar') === stage
                   );
                   return (
                     <div
                       key={stage}
-                      className="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-3 min-w-[230px]"
+                      className="bg-slate-100/70 rounded-2xl p-3.5 border border-slate-200/80 space-y-3"
                     >
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <div className="flex items-center justify-between px-1">
                         <h3 className="text-xs font-semibold text-slate-800">{stage}</h3>
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[10px]">
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-semibold text-slate-700">
                           {stageCreators.length}
                         </span>
                       </div>
@@ -5534,32 +6756,32 @@ export default function App() {
                           <div
                             key={c.id}
                             onClick={() => setSelectedCreatorId(c.id)}
-                            className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 hover:border-slate-300 cursor-pointer space-y-2 transition"
+                            className="bg-white rounded-xl p-3 border border-slate-200 hover:border-slate-300 cursor-pointer space-y-2"
                           >
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-semibold text-slate-900">
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 truncate">
                                 {c.username}
-                              </span>
-                              <span className="text-[10px] font-medium text-slate-500">
-                                {c.platform}
-                              </span>
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {c.platform} • {formatCompactNumber(c.followers)}
+                              </p>
                             </div>
-                            <p className="text-[11px] text-slate-600 truncate">
-                              {c.sampleProduct || c.niche}
-                            </p>
+
                             <div
-                              className="flex items-center justify-between pt-1"
+                              className="flex items-center justify-between gap-1 pt-1 border-t border-slate-100"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <button
                                 type="button"
                                 disabled={stageIdx === 0}
                                 onClick={() =>
-                                  handleQuickUpdateCreator(c, {
-                                    sampleStatus: SAMPLE_PIPELINE[stageIdx - 1]
-                                  })
+                                  handleQuickUpdateCreator(
+                                    c,
+                                    { sampleStatus: SAMPLE_PIPELINE[stageIdx - 1] },
+                                    `Tahap ${c.username} mundur ke ${SAMPLE_PIPELINE[stageIdx - 1]}`
+                                  )
                                 }
-                                className="px-2 py-1 rounded-md bg-white text-slate-600 text-[10px] font-medium disabled:opacity-30 border border-slate-200"
+                                className="px-2 py-1 rounded-md bg-slate-100 disabled:opacity-30 text-slate-700 text-[10px] font-medium"
                               >
                                 ← Mundur
                               </button>
@@ -5567,13 +6789,15 @@ export default function App() {
                                 type="button"
                                 disabled={stageIdx === SAMPLE_PIPELINE.length - 1}
                                 onClick={() =>
-                                  handleQuickUpdateCreator(c, {
-                                    sampleStatus: SAMPLE_PIPELINE[stageIdx + 1]
-                                  })
+                                  handleQuickUpdateCreator(
+                                    c,
+                                    { sampleStatus: SAMPLE_PIPELINE[stageIdx + 1] },
+                                    `Tahap ${c.username} maju ke ${SAMPLE_PIPELINE[stageIdx + 1]}`
+                                  )
                                 }
-                                className="px-2 py-1 rounded-md bg-slate-900 text-white text-[10px] font-medium disabled:opacity-30"
+                                className="px-2 py-1 rounded-md bg-slate-900 disabled:opacity-30 text-white text-[10px] font-medium"
                               >
-                                Lanjut →
+                                Maju →
                               </button>
                             </div>
                           </div>
@@ -5588,92 +6812,182 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            MENU KHUSUS LIST KREATOR BERDASARKAN TAG:
-            - Baru Kerjasama
-            - Lanjutkan Kerjasama
-            - Butuh Perhatian
-            - Blacklist
+            TAB 4B: REVIEW PERSETUJUAN KOL BERBAYAR (KHUSUS SUPER ADMIN)
+        ==================================================================== */}
+        {activeTab === 'reminders' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[10px]">
+                    MONITORING SLA ≥ 14 HARI SEJAK INPUT
+                  </span>
+                  <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-1.5">
+                    Reminder Kreator Belum Input Link Video / Jadwal Live ({filteredReminderItems.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Daftar kreator yang telah melewati 14 hari sejak tanggal pendaftaran namun belum melengkapi Link Video atau Jadwal Live sesuai paket SOW
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                  {[
+                    { id: 'ALL', label: `Semua (${overdueReminders.length})` },
+                    {
+                      id: 'PAID_KOL',
+                      label: `🚨 KOL Berbayar (${overduePaidKolReminders.length})`
+                    },
+                    {
+                      id: 'AFFILIATE',
+                      label: `🤝 Affiliate (${overdueAffiliateReminders.length})`
+                    }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setReminderFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                        reminderFilter === f.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {filteredReminderItems.length === 0 ? (
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 space-y-2">
+                <CheckCircle2 className="w-9 h-9 text-emerald-500 mx-auto" />
+                <p className="text-sm font-semibold text-slate-900">
+                  Tidak Ada Tunggakan SOW ≥ 14 Hari!
+                </p>
+                <p className="text-xs text-slate-500">
+                  Semua kreator pada filter ini sudah melengkapi link video / jadwal live tepat waktu.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredReminderItems.map((item) => {
+                  const c = item.creator;
+                  const waUrl = buildFollowUpWaUrl(c, item.summaryText, item.daysElapsed);
+                  return (
+                    <div
+                      key={c.id}
+                      className={`bg-white rounded-2xl p-5 border space-y-3.5 ${
+                        item.isPaidKol ? 'border-rose-200 bg-rose-50/20' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-semibold text-[10px] ${
+                                item.isPaidKol
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              ⏰ Lewat {item.daysElapsed} Hari
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[10px]">
+                              {c.type}
+                            </span>
+                          </div>
+                          <h3 className="text-sm font-semibold text-slate-900 mt-1.5">
+                            {c.username} — {c.fullName}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            {c.platform} • {c.niche} • PIC: {c.createdByName}
+                          </p>
+                        </div>
+
+                        {item.isPaidKol && (
+                          <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">
+                            {formatRupiah(c.rateCard)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
+                        <p>
+                          <strong>Kekurangan SOW ({c.sowType}):</strong>{' '}
+                          <span className="text-rose-700 font-semibold">{item.summaryText}</span>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-medium text-xs inline-flex items-center gap-1.5"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> Follow Up WA
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCreatorId(c.id)}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-xs"
+                        >
+                          Detail 360°
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCreator(prepareCreatorForEdit(c))}
+                          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" /> Input Link / Jadwal
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ====================================================================
+            MENU KHUSUS LIST TAG KREATOR:
+            - Baru Kerjasama, Lanjutkan Kerjasama, Butuh Perhatian, Blacklist
         ==================================================================== */}
         {activeTagMenuConfig && (
           <div className="space-y-4">
-            {/* Banner Header Kategori Tag */}
-            <div
-              className={`bg-gradient-to-r ${activeTagMenuConfig.cardBg} rounded-2xl p-5 sm:p-6 border space-y-4`}
-            >
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span
                     className={`px-2.5 py-1 rounded-md text-[10px] font-semibold border inline-flex items-center gap-1.5 ${activeTagMenuConfig.badgeClass}`}
                   >
                     <span>{activeTagMenuConfig.emoji}</span>
-                    <span>LIST KATEGORI KREATOR</span>
+                    <span>LIST TAG STATUS KREATOR</span>
                   </span>
                   <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-1.5">
-                    {activeTagMenuConfig.emoji} Daftar Kreator: {activeTagMenuConfig.tag} (
+                    {activeTagMenuConfig.emoji} Tag: {activeTagMenuConfig.tag} (
                     {filteredTagMenuCreators.length})
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">{activeTagMenuConfig.desc}</p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatorForm(createEmptyCreatorForm(activeTagMenuConfig.tag));
-                      setActiveTab('input');
-                    }}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Input Kreator ({activeTagMenuConfig.tag})
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatorForm(createEmptyCreatorForm(activeTagMenuConfig.tag));
+                    setActiveTab('input');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  Input Kreator ({activeTagMenuConfig.tag})
+                </button>
               </div>
 
-              {/* Ringkasan KPI Khusus Kategori Tag Ini */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                  <p className="text-[11px] font-medium text-slate-500">Total di List Ini</p>
-                  <p className="text-xl font-semibold text-slate-900 mt-0.5">
-                    {filteredTagMenuCreators.length}{' '}
-                    <span className="text-xs font-normal text-slate-500">Kreator</span>
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                  <p className="text-[11px] font-medium text-slate-500">Total Followers</p>
-                  <p className="text-xl font-semibold text-slate-900 mt-0.5">
-                    {formatCompactNumber(
-                      filteredTagMenuCreators.reduce(
-                        (sum, c) => sum + (Number(c.followers) || 0),
-                        0
-                      )
-                    )}
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                  <p className="text-[11px] font-medium text-slate-500">Komposisi Skema</p>
-                  <p className="text-xs font-semibold text-slate-800 mt-1.5">
-                    {filteredTagMenuCreators.filter((c) => c.type === 'Affiliate').length} Affiliate •{' '}
-                    {filteredTagMenuCreators.filter((c) => c.type === 'KOL Berbayar').length} KOL
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                  <p className="text-[11px] font-medium text-slate-500">Rata-rata ER</p>
-                  <p className="text-xl font-semibold text-slate-900 mt-0.5">
-                    {filteredTagMenuCreators.length > 0
-                      ? (
-                          filteredTagMenuCreators.reduce(
-                            (sum, c) => sum + (Number(c.engagementRate) || 0),
-                            0
-                          ) / filteredTagMenuCreators.length
-                        ).toFixed(1)
-                      : '0.0'}
-                    %
-                  </p>
-                </div>
-              </div>
-
-              {/* Filter & Pencarian dalam Menu Tag */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
                   <div className="relative">
@@ -5682,15 +6996,15 @@ export default function App() {
                       type="text"
                       value={tagListSearch}
                       onChange={(e) => setTagListSearch(e.target.value)}
-                      placeholder={`Cari kreator di list ${activeTagMenuConfig.tag}...`}
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs outline-none"
+                      placeholder={`Cari kreator di ${activeTagMenuConfig.tag}...`}
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
                     />
                   </div>
 
                   <select
                     value={tagListType}
                     onChange={(e) => setTagListType(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium outline-none"
+                    className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                   >
                     <option value="ALL">Semua Skema (Affiliate & KOL)</option>
                     <option value="Affiliate">🤝 Affiliate</option>
@@ -5700,7 +7014,7 @@ export default function App() {
                   <select
                     value={tagListPlatform}
                     onChange={(e) => setTagListPlatform(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium outline-none"
+                    className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                   >
                     <option value="ALL">Semua Platform</option>
                     {PLATFORMS.map((p) => (
@@ -5738,15 +7052,329 @@ export default function App() {
               </div>
             </div>
 
-            {/* Konten Daftar Kreator Sesuai Tag */}
             {filteredTagMenuCreators.length === 0 ? (
               <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 space-y-3">
                 <div className="text-3xl">{activeTagMenuConfig.emoji}</div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Belum Ada Kreator di Daftar "{activeTagMenuConfig.tag}"
+                  Belum Ada Kreator dengan Tag "{activeTagMenuConfig.tag}"
                 </h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Anda dapat menambahkan kreator baru ke kategori ini atau mengubah tag kreator yang sudah ada dari menu Database Kreator.
+                  Anda dapat mengubah tag kreator langsung dari halaman Database Kreator atau Profil 360°.
+                </p>
+              </div>
+            ) : tagListViewMode === 'table' ? (
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600 text-[11px] font-semibold border-b border-slate-200">
+                        <th className="py-3 px-4">Kreator & Platform</th>
+                        <th className="py-3 px-3">Metrik & ER</th>
+                        <th className="py-3 px-3">Kategori Tahapan</th>
+                        <th className="py-3 px-3">Catatan</th>
+                        <th className="py-3 px-3">Ubah Tag</th>
+                        <th className="py-3 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {filteredTagMenuCreators.map((c) => (
+                        <tr
+                          key={c.id}
+                          onClick={() => setSelectedCreatorId(c.id)}
+                          className="hover:bg-slate-50/80 transition cursor-pointer"
+                        >
+                          <td className="py-3.5 px-4">
+                            <p className="font-semibold text-slate-900">{c.username}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {c.fullName} • {c.platform} • {c.niche}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <p className="font-semibold text-slate-800">
+                              {formatCompactNumber(c.followers)} Folls
+                            </p>
+                            <p className="text-[11px] text-slate-500">ER {c.engagementRate}%</p>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                                getCreatorCategoryMeta(c.category || 'Belum Reach Out').badgeClass
+                              }`}
+                            >
+                              {getCreatorCategoryMeta(c.category || 'Belum Reach Out').emoji}{' '}
+                              {c.category || 'Belum Reach Out'}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3 max-w-xs">
+                            <p className="text-[11px] text-slate-600 line-clamp-1">
+                              {c.notes || '-'}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
+                            <select
+                              value={(c.tags || [])[0] || activeTagMenuConfig.tag}
+                              onChange={(e) =>
+                                handleQuickUpdateCreator(
+                                  c,
+                                  { tags: [e.target.value] },
+                                  `Tag ${c.username} diubah menjadi "${e.target.value}"`
+                                )
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium outline-none ${activeTagMenuConfig.badgeClass}`}
+                            >
+                              {AVAILABLE_TAGS.map((tg) => (
+                                <option key={tg} value={tg}>
+                                  {getCreatorTagMeta(tg).emoji} {tg}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td
+                            className="py-3.5 px-4 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCreatorId(c.id)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-medium text-[11px]"
+                            >
+                              Profil 360°
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredTagMenuCreators.map((c) => (
+                  <div
+                    key={c.id}
+                    onClick={() => setSelectedCreatorId(c.id)}
+                    className="bg-white rounded-2xl p-5 border border-slate-200 hover:border-slate-300 transition cursor-pointer space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">{c.username}</h3>
+                        <p className="text-xs text-slate-500">
+                          {c.fullName} • {c.platform}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${activeTagMenuConfig.badgeClass}`}
+                      >
+                        {activeTagMenuConfig.emoji} {activeTagMenuConfig.tag}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 line-clamp-2">{c.notes || c.niche}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ====================================================================
+            MENU KHUSUS LIST KATEGORI TAHAPAN KREATOR:
+            - Belum Reach Out, Reach Out, Nego, Sent Product,
+              Storyline, Drafting, Done Post
+        ==================================================================== */}
+        {activeCategoryMenuConfig && (
+          <div className="space-y-4">
+            {/* Banner Header Kategori */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-semibold border inline-flex items-center gap-1.5 ${activeCategoryMenuConfig.badgeClass}`}
+                  >
+                    <span>{activeCategoryMenuConfig.emoji}</span>
+                    <span>LIST KATEGORI TAHAPAN KERJASAMA</span>
+                  </span>
+                  <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-1.5">
+                    {activeCategoryMenuConfig.emoji} Kategori: {activeCategoryMenuConfig.category} (
+                    {filteredCategoryMenuCreators.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {activeCategoryMenuConfig.desc}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatorForm(
+                        createEmptyCreatorForm(
+                          'Baru Kerjasama',
+                          activeCategoryMenuConfig.category
+                        )
+                      );
+                      setActiveTab('input');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Input Kreator ({activeCategoryMenuConfig.category})
+                  </button>
+                </div>
+              </div>
+
+              {/* Strip Pindah Cepat Antar 7 Kategori */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {CREATOR_CATEGORY_CONFIG.map((item) => {
+                  const count = creators.filter(
+                    (c) => (c.category || 'Belum Reach Out') === item.category
+                  ).length;
+                  const isCurrent = item.tabId === activeCategoryMenuConfig.tabId;
+                  return (
+                    <button
+                      key={item.tabId}
+                      type="button"
+                      onClick={() => setActiveTab(item.tabId)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 transition ${
+                        isCurrent
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <span>{item.emoji}</span>
+                      <span>{item.category}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded-md text-[10px] font-semibold ${
+                          isCurrent
+                            ? 'bg-white/20 text-white'
+                            : 'bg-white text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Ringkasan KPI Khusus Kategori Ini */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-medium text-slate-500">Total di Kategori Ini</p>
+                  <p className="text-xl font-semibold text-slate-900 mt-0.5">
+                    {filteredCategoryMenuCreators.length}{' '}
+                    <span className="text-xs font-normal text-slate-500">Kreator</span>
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-medium text-slate-500">Total Followers</p>
+                  <p className="text-xl font-semibold text-slate-900 mt-0.5">
+                    {formatCompactNumber(
+                      filteredCategoryMenuCreators.reduce(
+                        (sum, c) => sum + (Number(c.followers) || 0),
+                        0
+                      )
+                    )}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-medium text-slate-500">Komposisi Skema</p>
+                  <p className="text-xs font-semibold text-slate-800 mt-1.5">
+                    {filteredCategoryMenuCreators.filter((c) => c.type === 'Affiliate').length}{' '}
+                    Affiliate •{' '}
+                    {filteredCategoryMenuCreators.filter((c) => c.type === 'KOL Berbayar').length}{' '}
+                    KOL
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-medium text-slate-500">Rata-rata ER</p>
+                  <p className="text-xl font-semibold text-slate-900 mt-0.5">
+                    {filteredCategoryMenuCreators.length > 0
+                      ? (
+                          filteredCategoryMenuCreators.reduce(
+                            (sum, c) => sum + (Number(c.engagementRate) || 0),
+                            0
+                          ) / filteredCategoryMenuCreators.length
+                        ).toFixed(1)
+                      : '0.0'}
+                    %
+                  </p>
+                </div>
+              </div>
+
+              {/* Filter & Pencarian dalam Menu Kategori */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={catListSearch}
+                      onChange={(e) => setCatListSearch(e.target.value)}
+                      placeholder={`Cari kreator di ${activeCategoryMenuConfig.category}...`}
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs outline-none"
+                    />
+                  </div>
+
+                  <select
+                    value={catListType}
+                    onChange={(e) => setCatListType(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
+                  >
+                    <option value="ALL">Semua Skema (Affiliate & KOL)</option>
+                    <option value="Affiliate">🤝 Affiliate</option>
+                    <option value="KOL Berbayar">💎 KOL Berbayar</option>
+                  </select>
+
+                  <select
+                    value={catListPlatform}
+                    onChange={(e) => setCatListPlatform(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
+                  >
+                    <option value="ALL">Semua Platform</option>
+                    {PLATFORMS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center bg-slate-100 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setCatListViewMode('table')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 ${
+                      catListViewMode === 'table'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" /> Tabel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCatListViewMode('grid')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 ${
+                      catListViewMode === 'grid'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" /> Kartu
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Konten Daftar Kreator Sesuai Kategori */}
+            {filteredCategoryMenuCreators.length === 0 ? (
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 space-y-3">
+                <div className="text-3xl">{activeCategoryMenuConfig.emoji}</div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Belum Ada Kreator di Kategori "{activeCategoryMenuConfig.category}"
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Tambahkan kreator baru langsung ke kategori ini atau pindahkan kategori kreator dari menu Database Kreator.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
@@ -5759,7 +7387,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setCreatorForm(createEmptyCreatorForm(activeTagMenuConfig.tag));
+                      setCreatorForm(
+                        createEmptyCreatorForm(
+                          'Baru Kerjasama',
+                          activeCategoryMenuConfig.category
+                        )
+                      );
                       setActiveTab('input');
                     }}
                     className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs"
@@ -5768,7 +7401,7 @@ export default function App() {
                   </button>
                 </div>
               </div>
-            ) : tagListViewMode === 'table' ? (
+            ) : catListViewMode === 'table' ? (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
@@ -5777,13 +7410,13 @@ export default function App() {
                         <th className="py-3 px-4">Kreator & Platform</th>
                         <th className="py-3 px-3">Metrik & ER</th>
                         <th className="py-3 px-3">Skema & SOW</th>
-                        <th className="py-3 px-3">Catatan / Evaluasi</th>
-                        <th className="py-3 px-3">Pindahkan Tag Status</th>
+                        <th className="py-3 px-3">Produk Sample / Catatan</th>
+                        <th className="py-3 px-3">Pindahkan Kategori</th>
                         <th className="py-3 px-4 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredTagMenuCreators.map((c) => {
+                      {filteredCategoryMenuCreators.map((c) => {
                         const tier = getCreatorTier(c.followers);
                         const cleanWa = String(c.whatsapp || '')
                           .replace(/\D/g, '')
@@ -5795,7 +7428,7 @@ export default function App() {
                             className="hover:bg-slate-50/80 transition cursor-pointer"
                           >
                             <td className="py-3.5 px-4">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-semibold text-slate-900">
                                   {c.username}
                                 </span>
@@ -5803,6 +7436,9 @@ export default function App() {
                                   className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${tier.badge}`}
                                 >
                                   {tier.label}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                  Lv.{c.affiliateLevel || 1}
                                 </span>
                               </div>
                               <p className="text-[11px] text-slate-500">
@@ -5835,26 +7471,31 @@ export default function App() {
                             </td>
 
                             <td className="py-3.5 px-3 max-w-xs">
-                              <p className="text-[11px] text-slate-600 line-clamp-2">
-                                {c.notes || '-'}
+                              <p className="text-[11px] text-slate-700 font-medium line-clamp-1">
+                                {c.sampleProduct || '-'}
                               </p>
+                              {c.notes && (
+                                <p className="text-[11px] text-slate-500 line-clamp-1">
+                                  {c.notes}
+                                </p>
+                              )}
                             </td>
 
                             <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
                               <select
-                                value={(c.tags || [])[0] || activeTagMenuConfig.tag}
+                                value={c.category || activeCategoryMenuConfig.category}
                                 onChange={(e) =>
                                   handleQuickUpdateCreator(
                                     c,
-                                    { tags: [e.target.value] },
-                                    `Tag ${c.username} dipindahkan ke "${e.target.value}"`
+                                    { category: e.target.value },
+                                    `Kategori ${c.username} dipindahkan ke "${e.target.value}"`
                                   )
                                 }
-                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium outline-none ${activeTagMenuConfig.badgeClass}`}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium outline-none ${activeCategoryMenuConfig.badgeClass}`}
                               >
-                                {AVAILABLE_TAGS.map((tg) => (
-                                  <option key={tg} value={tg}>
-                                    {getCreatorTagMeta(tg).emoji} {tg}
+                                {KATEGORI_PIPELINE.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {getCreatorCategoryMeta(cat).emoji} {cat}
                                   </option>
                                 ))}
                               </select>
@@ -5886,7 +7527,7 @@ export default function App() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setEditingCreator({ ...c })}
+                                  onClick={() => setEditingCreator(prepareCreatorForEdit(c))}
                                   className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200/70"
                                   title="Edit Kreator"
                                 >
@@ -5903,7 +7544,7 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredTagMenuCreators.map((c) => {
+                {filteredCategoryMenuCreators.map((c) => {
                   const tier = getCreatorTier(c.followers);
                   const cleanWa = String(c.whatsapp || '')
                     .replace(/\D/g, '')
@@ -5932,9 +7573,9 @@ export default function App() {
                             </p>
                           </div>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${activeTagMenuConfig.badgeClass}`}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${activeCategoryMenuConfig.badgeClass}`}
                           >
-                            {activeTagMenuConfig.emoji} {activeTagMenuConfig.tag}
+                            {activeCategoryMenuConfig.emoji} {activeCategoryMenuConfig.category}
                           </span>
                         </div>
 
@@ -5959,9 +7600,9 @@ export default function App() {
                           </div>
                         </div>
 
-                        {c.notes && (
-                          <p className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600 line-clamp-2">
-                            “{c.notes}”
+                        {c.sampleProduct && (
+                          <p className="text-[11px] text-slate-600">
+                            📦 Sample: <strong>{c.sampleProduct}</strong>
                           </p>
                         )}
                       </div>
@@ -5971,19 +7612,19 @@ export default function App() {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <select
-                          value={(c.tags || [])[0] || activeTagMenuConfig.tag}
+                          value={c.category || activeCategoryMenuConfig.category}
                           onChange={(e) =>
                             handleQuickUpdateCreator(
                               c,
-                              { tags: [e.target.value] },
-                              `Tag ${c.username} dipindahkan ke "${e.target.value}"`
+                              { category: e.target.value },
+                              `Kategori ${c.username} dipindahkan ke "${e.target.value}"`
                             )
                           }
                           className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-700 outline-none"
                         >
-                          {AVAILABLE_TAGS.map((tg) => (
-                            <option key={tg} value={tg}>
-                              Pindah: {tg}
+                          {KATEGORI_PIPELINE.map((cat) => (
+                            <option key={cat} value={cat}>
+                              Pindah: {cat}
                             </option>
                           ))}
                         </select>
@@ -6044,6 +7685,12 @@ export default function App() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {pendingKolList.map((c) => {
                   const cpm = calculateCPM(c.rateCard, c.avgViews);
+                  const gmvList = Array.isArray(c.gmvHistory) ? c.gmvHistory : [];
+                  const totalGmv3M = gmvList.reduce(
+                    (sum, item) => sum + (Number(item?.amount) || 0),
+                    0
+                  );
+                  const avgGmv3M = gmvList.length > 0 ? Math.round(totalGmv3M / gmvList.length) : 0;
                   return (
                     <div
                       key={c.id}
@@ -6051,9 +7698,19 @@ export default function App() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[10px]">
-                            DIAJUKAN OLEH: {c.createdByName}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[10px]">
+                              DIAJUKAN OLEH: {c.createdByName}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-semibold text-[10px]">
+                              Affiliate Level {c.affiliateLevel || 1}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium text-[10px]">
+                              {c.managementType === 'Agency'
+                                ? `🏢 Agency: ${c.agencyName || '-'}`
+                                : '👤 Perorangan'}
+                            </span>
+                          </div>
                           <h3 className="text-base font-semibold text-slate-900 mt-1.5">
                             {c.username} — {c.fullName}
                           </h3>
@@ -6064,7 +7721,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setSelectedCreatorId(c.id)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs"
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs shrink-0"
                         >
                           Detail 360°
                         </button>
@@ -6091,8 +7748,46 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                        <strong>Paket SOW:</strong> {c.sowType} ({c.videoCount} Video, {c.liveCount} Live)
+                      {/* Rincian GMV 3 Bulan Terakhir untuk Pertimbangan Persetujuan Admin */}
+                      <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-indigo-950">
+                            📊 Riwayat GMV 3 Bulan Terakhir
+                          </span>
+                          <span className="text-[10px] font-semibold text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200">
+                            Avg: {formatRupiah(avgGmv3M)}/bln
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          {gmvList.map((g, gIdx) => (
+                            <div
+                              key={gIdx}
+                              className="p-2 rounded-lg bg-white border border-slate-200"
+                            >
+                              <p className="text-[10px] text-slate-500 truncate">
+                                {g.label || `Bulan ${gIdx + 1}`}
+                              </p>
+                              <p className="text-[11px] font-semibold text-slate-900 mt-0.5 truncate">
+                                {formatRupiah(g.amount || 0)}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-slate-600">
+                          Total GMV 3 Bulan: <strong className="text-slate-900">{formatRupiah(totalGmv3M)}</strong>
+                        </p>
+                      </div>
+
+                      <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-100 space-y-1">
+                        <p>
+                          <strong>Paket SOW:</strong> {c.sowType} ({c.videoCount} Video, {c.liveCount} Live)
+                        </p>
+                        {(c.sampleProducts || []).length > 0 && (
+                          <p>
+                            <strong>Produk Sample ({c.sampleProducts.length}):</strong>{' '}
+                            {c.sampleProducts.join(', ')}
+                          </p>
+                        )}
                         {c.notes && <p className="mt-1 text-slate-500">“{c.notes}”</p>}
                       </div>
 
@@ -6121,6 +7816,310 @@ export default function App() {
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ====================================================================
+            TAB KHUSUS SUPER ADMIN: LAPORAN DIREKSI PT ANDREA BERKAT ABADI (.PDF)
+            PERIODE CUT-OFF TANGGAL 25 – 24 BULAN BERIKUTNYA
+        ==================================================================== */}
+        {activeTab === 'director_report' && isSuperAdmin && (
+          <div className="space-y-5">
+            {/* Header & Kontrol Periode Cut-off 25 - 24 */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-white font-semibold text-[10px]">
+                    <Crown className="w-3.5 h-3.5 text-amber-300" />
+                    KHUSUS SUPER ADMIN • EXECUTIVE BOARD REPORT
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-1.5">
+                    Laporan Eksekutif & Analisa Ilmiah Direksi PT Andrea Berkat Abadi
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Rekapitulasi menyeluruh data Affiliate & KOL selama siklus cut-off{' '}
+                    <strong>tanggal 25 s/d tanggal 24 bulan berikutnya</strong>, lengkap dengan evaluasi Plus-Minus dan rencana perbaikan strategis dalam format <strong>.PDF</strong>.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf}
+                  onClick={handleDownloadExecutivePdf}
+                  className="px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-xs inline-flex items-center gap-2 shadow-xs transition shrink-0"
+                >
+                  {isGeneratingPdf ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Menyusun Dokumen PDF...
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      Download Laporan Direksi (.PDF)
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Pemilih Siklus Cut-Off Tanggal 25 - 24 */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Pilih Periode Cut-Off (25 – 24):
+                  </span>
+                  <select
+                    value={reportCutoffAnchor.month}
+                    onChange={(e) =>
+                      setReportCutoffAnchor((prev) => ({
+                        ...prev,
+                        month: Number(e.target.value)
+                      }))
+                    }
+                    className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-800 outline-none"
+                  >
+                    {BULAN_INDO.map((bln, idx) => {
+                      const nextIdx = (idx + 1) % 12;
+                      return (
+                        <option key={bln} value={idx}>
+                          25 {bln} – 24 {BULAN_INDO[nextIdx]}
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <select
+                    value={reportCutoffAnchor.year}
+                    onChange={(e) =>
+                      setReportCutoffAnchor((prev) => ({
+                        ...prev,
+                        year: Number(e.target.value)
+                      }))
+                    }
+                    className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-800 outline-none"
+                  >
+                    {[2024, 2025, 2026, 2027, 2028].map((yr) => (
+                      <option key={yr} value={yr}>
+                        Tahun {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700">
+                  Rentang Aktif:{' '}
+                  <strong className="text-slate-900">{executiveReportData.period.label}</strong>
+                </div>
+              </div>
+
+              {/* Catatan Tambahan Super Admin untuk Direksi */}
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Catatan Khusus / Arahan Tambahan Super Admin untuk Direksi (Opsional - Akan Tercetak di PDF)
+                </label>
+                <textarea
+                  rows={2}
+                  value={reportExecutiveNotes}
+                  onChange={(e) => setReportExecutiveNotes(e.target.value)}
+                  placeholder="Contoh: Fokus kampanye periode depan diarahkan pada produk bundling skincare & penambahan kuota KOL Live Exclusive..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-400 text-xs outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Preview Ringkasan Metrik Periode 25 - 24 */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                <p className="text-[11px] font-medium text-slate-500">Kreator Periode Ini</p>
+                <p className="text-2xl font-semibold text-slate-900 mt-1">
+                  {executiveReportData.totalCreators.toLocaleString('id-ID')}
+                </p>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  {executiveReportData.affiliates.length} Affiliate •{' '}
+                  {executiveReportData.paidKols.length} KOL
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                <p className="text-[11px] font-medium text-slate-500">Total Reach & Avg ER</p>
+                <p className="text-2xl font-semibold text-slate-900 mt-1">
+                  {formatCompactNumber(executiveReportData.totalFollowers)}
+                </p>
+                <p className="text-[10px] text-emerald-600 mt-1">
+                  Rata-rata ER: {executiveReportData.avgEngagementRate.toFixed(2)}%
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                <p className="text-[11px] font-medium text-slate-500">Proyeksi GMV & ROAS KOL</p>
+                <p className="text-base font-semibold text-slate-900 mt-1.5 truncate">
+                  {formatRupiah(executiveReportData.totalEstGmv)}
+                </p>
+                <p className="text-[10px] text-indigo-600 mt-1">
+                  Budget KOL: {formatRupiah(executiveReportData.totalPaidBudget)} (ROAS{' '}
+                  {executiveReportData.projectedRoas.toFixed(2)}x)
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                <p className="text-[11px] font-medium text-slate-500">Realisasi Konten & Boost</p>
+                <p className="text-2xl font-semibold text-slate-900 mt-1">
+                  {executiveReportData.filledVideoLinks}/{executiveReportData.totalVideoSlots}
+                </p>
+                <p className="text-[10px] text-amber-700 mt-1">
+                  ⚡ {executiveReportData.boostedVideoCount} Video Boost Ads •{' '}
+                  {executiveReportData.donePostCount} Done Post
+                </p>
+              </div>
+            </div>
+
+            {/* Preview Analisa Ilmiah: Plus, Minus & Rencana Perbaikan ke Depan */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* PLUS */}
+              <div className="bg-white rounded-2xl p-5 border border-emerald-200 space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[10px]">
+                    ANALISA PLUS (+)
+                  </span>
+                </div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Kekuatan & Capaian Positif
+                </h3>
+                <ul className="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                  {executiveReportData.plusPoints.map((item, idx) => (
+                    <li key={idx} className="p-3 rounded-xl bg-emerald-50/40 border border-emerald-100">
+                      <strong className="text-emerald-900">{idx + 1}.</strong> {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* MINUS */}
+              <div className="bg-white rounded-2xl p-5 border border-rose-200 space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 font-semibold text-[10px]">
+                    ANALISA MINUS (–)
+                  </span>
+                </div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Kelemahan, Hambatan & Risiko
+                </h3>
+                <ul className="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                  {executiveReportData.minusPoints.map((item, idx) => (
+                    <li key={idx} className="p-3 rounded-xl bg-rose-50/40 border border-rose-100">
+                      <strong className="text-rose-900">{idx + 1}.</strong> {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* PERBAIKAN KE DEPAN */}
+              <div className="bg-white rounded-2xl p-5 border border-indigo-200 space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold text-[10px]">
+                    ACTION PLAN
+                  </span>
+                </div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Rekomendasi Perbaikan ke Depan
+                </h3>
+                <ul className="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                  {executiveReportData.actionPlan.map((item, idx) => (
+                    <li key={idx} className="p-3 rounded-xl bg-indigo-50/40 border border-indigo-100">
+                      <strong className="text-indigo-900">{idx + 1}.</strong> {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* Preview Lampiran Data Periode 25 - 24 */}
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Pratinjau Lampiran Data Kreator ({executiveReportData.period.label})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Seluruh {executiveReportData.totalCreators} data di bawah ini akan otomatis dirangkum rapi ke dalam tabel lampiran PDF Direksi
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isGeneratingPdf}
+                  onClick={handleDownloadExecutivePdf}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export .PDF Sekarang
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600 text-[11px] font-semibold border-b border-slate-200">
+                      <th className="py-3 px-4">No</th>
+                      <th className="py-3 px-3">Kreator</th>
+                      <th className="py-3 px-3">Platform & Niche</th>
+                      <th className="py-3 px-3">Followers & ER</th>
+                      <th className="py-3 px-3">Skema & Nilai</th>
+                      <th className="py-3 px-3">Tahapan & Tag</th>
+                      <th className="py-3 px-4">PIC</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {executiveReportData.periodCreators.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-slate-500">
+                          Belum ada data kreator yang tercatat pada periode{' '}
+                          <strong>{executiveReportData.period.label}</strong>. Anda tetap dapat mengunduh laporan PDF periode ini atau memilih bulan lain di atas.
+                        </td>
+                      </tr>
+                    ) : (
+                      executiveReportData.periodCreators.map((c, idx) => (
+                        <tr key={c.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 text-slate-500">{idx + 1}</td>
+                          <td className="py-3 px-3">
+                            <p className="font-semibold text-slate-900">{c.username}</p>
+                            <p className="text-[11px] text-slate-500">{c.fullName}</p>
+                          </td>
+                          <td className="py-3 px-3">
+                            <p className="font-medium text-slate-800">{c.platform}</p>
+                            <p className="text-[11px] text-slate-500">{c.niche}</p>
+                          </td>
+                          <td className="py-3 px-3">
+                            <p className="font-semibold text-slate-800">
+                              {formatCompactNumber(c.followers)}
+                            </p>
+                            <p className="text-[11px] text-slate-500">ER {c.engagementRate}%</p>
+                          </td>
+                          <td className="py-3 px-3">
+                            <p className="font-medium text-slate-800">{c.type}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {c.type === 'KOL Berbayar'
+                                ? formatRupiah(c.rateCard)
+                                : `Komisi ${c.commissionRate}%`}
+                            </p>
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium">
+                              {c.category || 'Belum Reach Out'}
+                            </span>
+                            <p className="text-[10px] text-slate-500 mt-1">
+                              {(c.tags || []).join(', ') || '-'}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 text-[11px] text-slate-600">
+                            {c.createdByName || c.createdBy}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -6359,13 +8358,17 @@ export default function App() {
                     Target Input Kreator Bulanan *
                   </label>
                   <input
-                    type="number"
-                    min={1}
+                    type="text"
+                    inputMode="numeric"
                     required
-                    value={staffForm.monthlyTarget}
+                    value={formatThousandInput(staffForm.monthlyTarget)}
                     onChange={(e) =>
-                      setStaffForm({ ...staffForm, monthlyTarget: e.target.value })
+                      setStaffForm({
+                        ...staffForm,
+                        monthlyTarget: parseThousandInput(e.target.value)
+                      })
                     }
+                    placeholder="1.500"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white text-xs font-semibold text-slate-900 outline-none"
                   />
                 </div>
@@ -6428,7 +8431,9 @@ export default function App() {
                       <p className="text-xs text-slate-500">
                         Username: <strong>{st.username}</strong> • Password:{' '}
                         <strong>{st.password}</strong> • Target Bulanan:{' '}
-                        <strong className="text-slate-900">{st.monthlyTarget} Kreator/bulan</strong>
+                        <strong className="text-slate-900">
+                          {Number(st.monthlyTarget || 0).toLocaleString('id-ID')} Kreator/bulan
+                        </strong>
                       </p>
                     </div>
 
@@ -6502,6 +8507,14 @@ export default function App() {
                   >
                     Tier {getCreatorTier(selectedCreator.followers).label}
                   </span>
+                  <span className="px-2.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                    Affiliate Level {selectedCreator.affiliateLevel || 1}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-md text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    {selectedCreator.managementType === 'Agency'
+                      ? `🏢 Agency: ${selectedCreator.agencyName || '-'}`
+                      : '👤 Perorangan'}
+                  </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-md text-[10px] font-medium border ${
                       selectedCreator.status === 'Approved'
@@ -6525,7 +8538,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingCreator({ ...selectedCreator });
+                    setEditingCreator(prepareCreatorForEdit(selectedCreator));
                     setSelectedCreatorId(null);
                   }}
                   className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium text-xs inline-flex items-center gap-1"
@@ -6569,6 +8582,81 @@ export default function App() {
                 <p className="text-sm font-semibold text-slate-900 mt-0.5">
                   {formatRupiah(selectedCreator.estMonthlyGmv)}
                 </p>
+              </div>
+            </div>
+
+            {/* Rincian GMV 3 Bulan Terakhir di Profil 360° (Untuk KOL Berbayar) */}
+            {selectedCreator.type === 'KOL Berbayar' &&
+              Array.isArray(selectedCreator.gmvHistory) && (
+                <div className="p-4 rounded-xl bg-indigo-50/40 border border-indigo-200/80 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">
+                      📊 Riwayat GMV 3 Bulan Terakhir (Data Pengajuan KOL Berbayar)
+                    </span>
+                    <span className="text-[11px] font-semibold text-indigo-700">
+                      Total 3 Bulan:{' '}
+                      {formatRupiah(
+                        selectedCreator.gmvHistory.reduce(
+                          (sum, g) => sum + (Number(g?.amount) || 0),
+                          0
+                        )
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {selectedCreator.gmvHistory.map((g, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between sm:block"
+                      >
+                        <p className="text-[10px] font-medium text-slate-500">
+                          {g.label || `Bulan Ke-${idx + 1}`}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-900 sm:mt-0.5">
+                          {formatRupiah(g.amount || 0)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {/* Kontrol Cepat Tag Status Kreator di Profil 360° */}
+            <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-900">
+                  Kategori Tahapan Kerjasama
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Klik untuk memindahkan tahapan kategori kreator
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+                {CREATOR_CATEGORY_CONFIG.map((catItem) => {
+                  const isCurrent =
+                    (selectedCreator.category || 'Belum Reach Out') === catItem.category;
+                  return (
+                    <button
+                      key={catItem.category}
+                      type="button"
+                      onClick={() =>
+                        handleQuickUpdateCreator(
+                          selectedCreator,
+                          { category: catItem.category },
+                          `Kategori ${selectedCreator.username} diubah menjadi "${catItem.category}"`
+                        )
+                      }
+                      className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1 transition ${
+                        isCurrent
+                          ? catItem.activeBtnClass
+                          : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <span>{catItem.emoji}</span>
+                      <span className="truncate">{catItem.category}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -6764,9 +8852,26 @@ export default function App() {
                   <Mail className="w-3.5 h-3.5" /> Email: {selectedCreator.email || '-'}
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5" /> Sample: {selectedCreator.sampleProduct || '-'} ({selectedCreator.sampleStatus})
+                  <Package className="w-3.5 h-3.5" /> Tahap: {selectedCreator.sampleStatus}
                 </span>
               </div>
+              {(selectedCreator.sampleProducts || []).length > 0 && (
+                <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-slate-700">
+                    Daftar Sample Produk ({selectedCreator.sampleProducts.length}):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedCreator.sampleProducts.map((prod, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700"
+                      >
+                        📦 #{idx + 1} {prod}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -6841,11 +8946,16 @@ export default function App() {
                   Followers
                 </label>
                 <input
-                  type="number"
-                  value={editingCreator.followers}
+                  type="text"
+                  inputMode="numeric"
+                  value={formatThousandInput(editingCreator.followers)}
                   onChange={(e) =>
-                    setEditingCreator({ ...editingCreator, followers: e.target.value })
+                    setEditingCreator({
+                      ...editingCreator,
+                      followers: parseThousandInput(e.target.value)
+                    })
                   }
+                  placeholder="50.000"
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                 />
               </div>
@@ -6854,11 +8964,16 @@ export default function App() {
                   Avg Views
                 </label>
                 <input
-                  type="number"
-                  value={editingCreator.avgViews}
+                  type="text"
+                  inputMode="numeric"
+                  value={formatThousandInput(editingCreator.avgViews)}
                   onChange={(e) =>
-                    setEditingCreator({ ...editingCreator, avgViews: e.target.value })
+                    setEditingCreator({
+                      ...editingCreator,
+                      avgViews: parseThousandInput(e.target.value)
+                    })
                   }
+                  placeholder="15.000"
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
                 />
               </div>
@@ -6891,6 +9006,70 @@ export default function App() {
               </div>
             </div>
 
+            {/* Edit Level Affiliate & Tipe Manajemen (Perorangan / Agency) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Level Affiliate (1 - 8)
+                </label>
+                <select
+                  value={editingCreator.affiliateLevel || 1}
+                  onChange={(e) =>
+                    setEditingCreator({
+                      ...editingCreator,
+                      affiliateLevel: Number(e.target.value)
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold outline-none"
+                >
+                  {AFFILIATE_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      Level {lvl}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Tipe Manajemen
+                </label>
+                <select
+                  value={editingCreator.managementType || 'Perorangan'}
+                  onChange={(e) =>
+                    setEditingCreator({
+                      ...editingCreator,
+                      managementType: e.target.value,
+                      agencyName:
+                        e.target.value === 'Agency' ? editingCreator.agencyName || '' : ''
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium outline-none"
+                >
+                  <option value="Perorangan">👤 Perorangan (Direct)</option>
+                  <option value="Agency">🏢 Agency / MCN</option>
+                </select>
+              </div>
+
+              {editingCreator.managementType === 'Agency' && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Nama Agency *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editingCreator.agencyName || ''}
+                    onChange={(e) =>
+                      setEditingCreator({ ...editingCreator, agencyName: e.target.value })
+                    }
+                    placeholder="Nama Agency / MCN..."
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-xs font-medium outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
             <div>
               <label className="block text-[11px] font-medium text-slate-600 mb-1">
                 Alamat Pengiriman Sample
@@ -6903,6 +9082,56 @@ export default function App() {
                 }
                 className="w-full px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs outline-none"
               />
+            </div>
+
+            {/* Edit Multiple Sample Produk */}
+            <MultipleSampleProductsEditor
+              samples={editingCreator.sampleProducts}
+              onChange={(nextSamples) =>
+                setEditingCreator({ ...editingCreator, sampleProducts: nextSamples })
+              }
+            />
+
+            {/* Edit Data GMV 3 Bulan Terakhir (Khusus KOL Berbayar) */}
+            {editingCreator.type === 'KOL Berbayar' && (
+              <GmvThreeMonthsEditor
+                gmvHistory={editingCreator.gmvHistory}
+                onChange={(nextHistory) =>
+                  setEditingCreator({ ...editingCreator, gmvHistory: nextHistory })
+                }
+              />
+            )}
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-700 mb-1.5">
+                Kategori Tahapan Kerjasama
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+                {CREATOR_CATEGORY_CONFIG.map((catItem) => {
+                  const active =
+                    (editingCreator.category || 'Belum Reach Out') === catItem.category;
+                  return (
+                    <button
+                      key={catItem.category}
+                      type="button"
+                      onClick={() =>
+                        setEditingCreator({
+                          ...editingCreator,
+                          category: catItem.category
+                        })
+                      }
+                      className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1 transition ${
+                        active
+                          ? catItem.activeBtnClass
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{catItem.emoji}</span>
+                      <span className="truncate">{catItem.category}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div>
@@ -7388,6 +9617,43 @@ export default function App() {
                     })}
                   </div>
                 </div>
+
+                {/* Pemilih Warna Label Promo (Khusus Super Admin) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="block text-[11px] font-medium text-slate-700">
+                      Warna Label Promo di Kalender:
+                    </span>
+                    <span className="text-[10px] font-medium text-slate-500">
+                      Membedakan tiap promo yang berjalan
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {PROMO_COLOR_OPTIONS.map((opt) => {
+                      const activeColor = (scheduleForm.promoColor || 'indigo') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setScheduleForm({ ...scheduleForm, promoColor: opt.id })
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border flex items-center justify-between transition ${
+                            activeColor
+                              ? `${opt.badge} ring-1 ring-slate-900 font-semibold`
+                              : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className={`w-3 h-3 rounded-full ${opt.swatch} shrink-0`} />
+                            <span>{opt.label}</span>
+                          </span>
+                          {activeColor && <Check className="w-3 h-3 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             ) : (
               <>
@@ -7592,6 +9858,141 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ======================================================================
+          WARNING POPUP OTOMATIS: KOL BERBAYAR ≥ 14 HARI BELUM INPUT VIDEO / LIVE
+          (Otomatis muncul begitu data terhubung dengan Google Spreadsheet)
+      ====================================================================== */}
+      {paidKolWarningOpen && overduePaidKolReminders.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border-2 border-rose-200 space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="px-2.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-[10px]">
+                    PERINGATAN PRIORITAS • DATA GOOGLE SPREADSHEET TERHUBUNG
+                  </span>
+                  <h3 className="text-base sm:text-lg font-semibold text-slate-900 mt-1">
+                    {overduePaidKolReminders.length} KOL Berbayar Melewati 14 Hari Belum Input Link Video / Jadwal Live!
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    KOL Berbayar berikut memiliki biaya kerjasama aktif dengan total nilai{' '}
+                    <strong className="text-rose-700">
+                      {formatRupiah(
+                        overduePaidKolReminders.reduce(
+                          (sum, r) => sum + (Number(r.creator.rateCard) || 0),
+                          0
+                        )
+                      )}
+                    </strong>{' '}
+                    namun SOW belum dilengkapi selama ≥ 14 hari sejak diinput.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPaidKolWarningOpen(false)}
+                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+              {overduePaidKolReminders.map((item) => {
+                const c = item.creator;
+                const waUrl = buildFollowUpWaUrl(c, item.summaryText, item.daysElapsed);
+                return (
+                  <div
+                    key={c.id}
+                    className="p-4 rounded-xl bg-rose-50/40 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white font-semibold text-[10px]">
+                          ⏰ {item.daysElapsed} Hari Sejak Input
+                        </span>
+                        <span className="text-sm font-semibold text-slate-900">
+                          {c.username}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          ({c.fullName} • {c.platform})
+                        </span>
+                      </div>
+
+                      <p className="text-xs font-medium text-rose-800">
+                        Belum dilengkapi: <strong>{item.summaryText}</strong>
+                      </p>
+
+                      <p className="text-[11px] text-slate-500">
+                        Rate Card: <strong className="text-slate-800">{formatRupiah(c.rateCard)}</strong> • Status:{' '}
+                        <strong>{c.status}</strong> • PIC: {c.createdByName}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium text-xs inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> Chat WA
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaidKolWarningOpen(false);
+                          setEditingCreator(prepareCreatorForEdit(c));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> Lengkapi SOW
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {overdueAffiliateReminders.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2">
+                <span>
+                  💡 Terdapat juga <strong>{overdueAffiliateReminders.length} Affiliate non-berbayar</strong> yang sudah ≥ 14 hari belum input Link Video / Jadwal Live.
+                </span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPaidKolWarningOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs"
+              >
+                Tutup Sementara
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaidKolWarningOpen(false);
+                  setReminderFilter('PAID_KOL');
+                  setActiveTab('reminders');
+                }}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+              >
+                Buka Menu Reminder 14 Hari →
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
